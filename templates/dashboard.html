@@ -1,0 +1,230 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<div class="dashboard">
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+
+        <h2>🚨 ResQ AI</h2>
+
+        <ul>
+
+            <li><a href="/">🏠 Home</a></li>
+
+            <li><a href="#">🌦 Weather</a></li>
+
+            <li><a href="#">🗺 Map</a></li>
+
+            <li><a href="#">🤖 AI Assistant</a></li>
+
+            <li><a href="#">📢 Incidents</a></li>
+
+            <li><a href="#">🏥 Shelters</a></li>
+
+        </ul>
+
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main">
+
+        <h1>Disaster Monitoring Dashboard</h1>
+
+        <div class="top-cards">
+
+            <div class="dashboard-card">
+
+                <h3>Weather</h3>
+
+                <p id="temperature">Loading...</p>
+
+            </div>
+
+            <div class="dashboard-card">
+
+                <h3>Risk Level</h3>
+
+                <p id="risk">Loading...</p>
+
+            </div>
+
+            <div class="dashboard-card">
+
+                <h3>Wind</h3>
+
+                <p id="wind">Loading...</p>
+
+            </div>
+
+            <!-- Sprint 3: Live Incident Stats -->
+            <div class="dashboard-card" id="stat-card-total">
+                <h3>Total Incidents</h3>
+                <p id="stat-total" class="stat-number">—</p>
+            </div>
+
+            <div class="dashboard-card" id="stat-card-active">
+                <h3>Active</h3>
+                <p id="stat-active" class="stat-number stat-active">—</p>
+            </div>
+
+            <div class="dashboard-card" id="stat-card-critical">
+                <h3>Critical</h3>
+                <p id="stat-critical" class="stat-number stat-critical">—</p>
+            </div>
+
+        </div>
+
+        <div class="map-card">
+
+    <div class="card-header">
+
+        <h2>🗺 Live Disaster Map</h2>
+
+        <span class="status">
+            ● LIVE
+        </span>
+
+    </div>
+
+    <div id="map"></div>
+
+</div>
+
+    </main>
+
+</div>
+
+<!-- Sprint 3: Recent Incidents Panel -->
+<div class="incident-panel">
+
+    <div class="incident-panel-header">
+        <div>
+            <h2>📢 Recent Incidents</h2>
+            <small id="incident-panel-count">Loading...</small>
+        </div>
+        <button class="inc-refresh-btn" onclick="window.refreshAll && window.refreshAll()" title="Refresh">
+            🔄 Refresh
+        </button>
+    </div>
+
+    <div id="incident-list">
+        <p class="inc-empty">No incidents yet.</p>
+    </div>
+
+</div>
+
+<div class="chat-card">
+
+    <div class="chat-header">
+
+        <div>
+            <h2>🤖 ResQ AI Assistant</h2>
+            <small>Your AI Disaster Response Companion</small>
+        </div>
+
+        <button id="clear-chat-btn">
+            🗑 Clear Chat
+        </button>
+
+    </div>
+
+    <!-- Quick Actions -->
+
+    <div class="quick-actions">
+
+        <button onclick="quickAsk('What should I do during an earthquake?')">
+            🌍 Earthquake
+        </button>
+
+        <button onclick="quickAsk('How can I stay safe during a flood?')">
+            🌊 Flood
+        </button>
+
+        <button onclick="quickAsk('Fire safety tips')">
+            🔥 Fire
+        </button>
+
+        <button onclick="quickAsk('Give me first aid for burns')">
+            🩹 First Aid
+        </button>
+
+        <button onclick="quickAsk('Emergency kit checklist')">
+            🎒 Emergency Kit
+        </button>
+
+    </div>
+
+    <!-- Chat Messages -->
+
+    <div id="chat-box"></div>
+
+    <!-- Chat Input -->
+
+    <div class="chat-input">
+
+    <input
+        id="chat-input"
+        placeholder="Ask ResQ AI anything about disasters..."
+        autocomplete="off">
+
+    <!-- Hidden file input -->
+    <input
+        type="file"
+        id="image-input"
+        accept="image/*"
+        hidden>
+
+    <!-- Upload button -->
+    <button
+        type="button"
+        id="upload-btn"
+        onclick="document.getElementById('image-input').click()">
+
+        📷
+
+    </button>
+
+    <button
+        id="send-btn"
+        type="button"
+        onclick="sendMessage()">
+
+        Send
+
+    </button>
+
+</div>
+
+<!-- Image Preview -->
+
+<div id="image-preview" class="image-preview" style="display:none;">
+
+    <img id="preview-img">
+
+    <button
+        id="remove-image"
+        type="button">
+
+        ✖
+
+    </button>
+
+</div>
+
+</div>
+
+
+{% endblock %}
+
+{% block scripts %}
+
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+<script src="{{ url_for('static', filename='js/map.js') }}"></script>
+<script src="{{ url_for('static', filename='js/incident_map.js') }}"></script>
+<script src="{{ url_for('static', filename='js/report.js') }}"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="{{ url_for('static', filename='js/chat.js') }}"></script>
+
+{% endblock %}

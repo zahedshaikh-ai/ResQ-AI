@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<nav class="navbar">
+    <div class="logo">
+        ResQ AI
+    </div>
+
+    <ul class="nav-links">
+        <li><a href="#">Home</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="/dashboard">Dashboard</a></li>
+    </ul>
+</nav>
+
+<section class="hero">
+
+    <div class="hero-content">
+
+        <h1>
+            AI Powered Disaster Early Warning System
+        </h1>
+
+        <p>
+            Predict disasters, monitor weather, report incidents,
+            and receive AI-powered emergency guidance.
+        </p>
+
+        <div class="buttons">
+
+            <a href="/dashboard" class="btn-primary">
+                Open Dashboard
+            </a>
+
+            <a href="#features" class="btn-secondary">
+                Learn More
+            </a>
+
+        </div>
+
+    </div>
+
+</section>
+
+<section id="features">
+
+    <h2>Features</h2>
+
+    <div class="cards">
+
+        <div class="card">
+            <h3>Live Weather</h3>
+            <p>Real-time weather monitoring.</p>
+        </div>
+
+        <div class="card">
+            <h3>AI Assistant</h3>
+            <p>Emergency guidance powered by AI.</p>
+        </div>
+
+        <div class="card">
+            <h3>Incident Reporting</h3>
+            <p>Community-powered disaster reports.</p>
+        </div>
+
+        <div class="card">
+            <h3>Shelter Finder</h3>
+            <p>Locate nearby shelters and hospitals.</p>
+        </div>
+
+    </div>
+
+</section>
+
+<footer>
+
+    <p>
+        © 2026 ResQ AI | Built for IGAD Hackathon
+    </p>
+
+</footer>
+
+{% endblock %}
