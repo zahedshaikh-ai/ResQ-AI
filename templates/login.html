@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="auth-container">
+    <div class="auth-card glass-panel">
+        <div class="auth-header">
+            <div class="auth-brand">
+                <span class="brand-mark">◆</span>
+                <h2>ResQ AI</h2>
+            </div>
+            <p class="auth-subtitle">Tactical Disaster Intelligence & Response</p>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="auth-flashes">
+                    {% for category, message in messages %}
+                        <div class="flash-alert flash-{{ category }}">{{ message }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <form method="POST" action="{{ url_for('auth.login_view') }}" class="auth-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="username">Operator Call-Sign / Email</label>
+                <div class="input-wrapper">
+                    <span class="input-icon">👤</span>
+                    <input type="text" id="username" name="username" placeholder="e.g. commander_parvez" required autofocus autocomplete="username">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="password">Security Clearance Password</label>
+                <div class="input-wrapper">
+                    <span class="input-icon">🔒</span>
+                    <input type="password" id="password" name="password" placeholder="••••••••" required autocomplete="current-password">
+                </div>
+            </div>
+
+            <button type="submit" class="auth-btn">
+                <span>AUTHENTICATE & ENTER COMMAND</span> →
+            </button>
+        </form>
+
+        <div class="auth-footer">
+            <p>New operative? <a href="{{ url_for('auth.register_view') }}">Register for Clearance</a></p>
+            <p><a href="{{ url_for('home.dashboard') }}">Proceed as Guest (Public Mode)</a></p>
+        </div>
+    </div>
+</div>
+{% endblock %}

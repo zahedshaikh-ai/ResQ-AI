@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+
+{% block content %}
+<nav class="glass-navbar" aria-label="Main Navigation">
+    <a href="/" class="logo">ResQ AI</a>
+    <ul class="glass-nav-links">
+        <li><a href="/">Home</a></li>
+        <li><a href="/dashboard">Command Center</a></li>
+        <li><a href="/emergency">Emergency Contacts</a></li>
+        <li><a href="/safety" class="active">Safety Guidelines</a></li>
+        <li><a href="/about">About</a></li>
+    </ul>
+</nav>
+
+<main id="main-content" class="info-page-container">
+    <header class="info-page-header">
+        <div>
+            <p class="eyebrow" style="color:var(--brand);font-size:12px;">OFFLINE-READY PREPAREDNESS</p>
+            <h1>Disaster Safety Guidelines &amp; First Aid</h1>
+            <p class="info-muted">{{ guidance.disclaimer }}</p>
+        </div>
+        <a href="tel:112" class="btn-danger-submit" style="text-decoration:none;white-space:nowrap;">📞 Emergency: 112</a>
+    </header>
+
+    <section class="info-section">
+        <h2>Disaster-Specific Precautions</h2>
+        <div class="info-card-grid">
+            {% for key, item in guidance.disasters.items() %}
+            <article class="glass-surface info-card" id="guide-{{ key|replace(' ', '-') }}">
+                <h3>{{ item.icon }} {{ item.title }}</h3>
+                <p>{{ item.summary }}</p>
+
+                <h4>Immediate Actions</h4>
+                <ul class="info-list">
+                    {% for step in item.immediate_actions %}
+                    <li>{{ step }}</li>
+                    {% endfor %}
+                </ul>
+
+                <h4>Actions to Avoid</h4>
+                <ul class="info-list info-list-avoid">
+                    {% for avoid in item.actions_to_avoid %}
+                    <li>{{ avoid }}</li>
+                    {% endfor %}
+                </ul>
+
+                <h4>Preparedness Checklist</h4>
+                <ul class="info-list">
+                    {% for check in item.checklist %}
+                    <li>{{ check }}</li>
+                    {% endfor %}
+                </ul>
+            </article>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="info-section">
+        <h2>Conservative First-Aid Essentials</h2>
+        <p class="info-muted">Educational guidance only — not medical advice or diagnosis. Always seek trained medical responders (108 / 112).</p>
+        <div class="info-card-grid">
+            {% for fa in guidance.first_aid %}
+            <article class="glass-surface info-card">
+                <h3>🩹 {{ fa.topic }}</h3>
+                <ul class="info-list">
+                    {% for step in fa.steps %}
+                    <li>{{ step }}</li>
+                    {% endfor %}
+                </ul>
+                <p class="info-caution"><strong>Caution:</strong> {{ fa.caution }}</p>
+            </article>
+            {% endfor %}
+        </div>
+    </section>
+</main>
+{% endblock %}

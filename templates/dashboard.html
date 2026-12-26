@@ -1,230 +1,577 @@
 {% extends "base.html" %}
 
+{% block title %}ResQ AI — Command Center Dashboard{% endblock %}
+
 {% block content %}
+<div class="command-center-layout-p4" data-user-role="{{ session.get('role', '') }}">
 
-<div class="dashboard">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 
-    <!-- Sidebar -->
-    <aside class="sidebar">
+    <!-- ═══════════════════════════════════════════════
+         ZONE 1: Left Sidebar (Responsive Drawer on Mobile/Tablet)
+    ═══════════════════════════════════════════════ -->
+    <aside class="cc-sidebar-p4" id="cc-sidebar" aria-label="Dashboard Navigation">
+        <div class="sidebar-top">
+            <div class="sidebar-branding-p4">
+                <div class="brand-mark" aria-hidden="true">◆</div>
+                <div>
+                    <h2>ResQ AI</h2>
+                    <span class="brand-subtitle">EMERGENCY INTELLIGENCE</span>
+                </div>
+                <button type="button" id="mobile-nav-close" class="mobile-nav-close" aria-label="Close navigation menu">&times;</button>
+            </div>
 
-        <h2>🚨 ResQ AI</h2>
+            {% set display_name = session.get('username') or 'Public Guest' %}
+            {% set display_role = session.get('role') or 'Observer' %}
+            <div class="profile-block">
+                <div class="avatar" aria-hidden="true">{{ display_name[0]|upper }}</div>
+                <div class="profile-info">
+                    <span class="name">{{ display_name }}</span>
+                    <span class="role">{{ display_role }}</span>
+                </div>
+            </div>
 
-        <ul>
+            <nav>
+                <ul class="sidebar-nav-p4">
+                    <li><a href="/dashboard" class="active"><span class="nav-icon" aria-hidden="true">⊞</span> Overview</a></li>
+                    <li><a href="#weather-section"><span class="nav-icon" aria-hidden="true">☁</span> Weather</a></li>
+                    <li><a href="#map-section"><span class="nav-icon" aria-hidden="true">🗺</span> Disaster Map</a></li>
+                    <li><a href="#incident-list"><span class="nav-icon" aria-hidden="true">⚠</span> Incidents</a></li>
+                    <li><a href="#" id="nav-shelters-link"><span class="nav-icon" aria-hidden="true">⌂</span> Shelters</a></li>
+                    <li><a href="/emergency"><span class="nav-icon" aria-hidden="true">📞</span> Emergency (112)</a></li>
+                    <li><a href="/safety"><span class="nav-icon" aria-hidden="true">🛡</span> Safety Guides</a></li>
+                    <li><a href="/about"><span class="nav-icon" aria-hidden="true">ⓘ</span> About</a></li>
+                    <li><a href="/privacy"><span class="nav-icon" aria-hidden="true">🔒</span> Privacy</a></li>
+                    {% if session.get('user_id') %}
+                    <li><a href="{{ url_for('auth.logout_view') }}"><span class="nav-icon" aria-hidden="true">⎋</span> Logout</a></li>
+                    {% else %}
+                    <li><a href="{{ url_for('auth.login_view') }}"><span class="nav-icon" aria-hidden="true">🔑</span> Login</a></li>
+                    {% endif %}
+                </ul>
+            </nav>
+        </div>
 
-            <li><a href="/">🏠 Home</a></li>
-
-            <li><a href="#">🌦 Weather</a></li>
-
-            <li><a href="#">🗺 Map</a></li>
-
-            <li><a href="#">🤖 AI Assistant</a></li>
-
-            <li><a href="#">📢 Incidents</a></li>
-
-            <li><a href="#">🏥 Shelters</a></li>
-
-        </ul>
-
+        <div class="sidebar-bottom-p4">
+            <a href="tel:112" class="quick-call-112" aria-label="Call National Emergency 112">📞 Emergency Call: 112</a>
+            <button type="button" class="cta-emergency-btn" id="sidebar-report-btn">⚠ REPORT EMERGENCY</button>
+            <div class="sys-status-p4">
+                <div class="status-dot" aria-hidden="true"></div>
+                <span>System Operational</span>
+            </div>
+        </div>
     </aside>
 
-    <!-- Main Content -->
-    <main class="main">
+    <!-- ═══════════════════════════════════════════════
+         ZONE 2+3: Main Area (Header → KPI → Workspace)
+    ═══════════════════════════════════════════════ -->
+    <div class="cc-main-area" id="main-content">
 
-        <h1>Disaster Monitoring Dashboard</h1>
-
-        <div class="top-cards">
-
-            <div class="dashboard-card">
-
-                <h3>Weather</h3>
-
-                <p id="temperature">Loading...</p>
-
+        <!-- Command Header Bar -->
+        <header class="cc-command-header">
+            <div class="cmd-left">
+                <button type="button" id="mobile-nav-toggle" class="mobile-nav-toggle" aria-label="Open navigation menu" aria-expanded="false" aria-controls="cc-sidebar">☰</button>
+                <h1>COMMAND CENTER</h1>
+                <span class="live-badge">● LIVE</span>
             </div>
-
-            <div class="dashboard-card">
-
-                <h3>Risk Level</h3>
-
-                <p id="risk">Loading...</p>
-
+            <div class="cmd-right">
+                <a href="tel:112" class="header-emergency-link" aria-label="Call 112 for urgent emergency">📞 112</a>
+                <span class="cmd-system-status">
+                    <span class="status-dot" aria-hidden="true"></span> OPERATIONAL
+                </span>
+                <span class="cmd-date" id="current-date">Today</span>
             </div>
+        </header>
 
-            <div class="dashboard-card">
-
-                <h3>Wind</h3>
-
-                <p id="wind">Loading...</p>
-
+        <!-- KPI Strip -->
+        <div class="kpi-strip" role="region" aria-label="Operational Metrics">
+            <div class="kpi-item kpi-critical">
+                <span class="kpi-value" id="stat-critical">—</span>
+                <span class="kpi-label">CRITICAL</span>
             </div>
-
-            <!-- Sprint 3: Live Incident Stats -->
-            <div class="dashboard-card" id="stat-card-total">
-                <h3>Total Incidents</h3>
-                <p id="stat-total" class="stat-number">—</p>
+            <div class="kpi-item">
+                <span class="kpi-value" id="stat-active">—</span>
+                <span class="kpi-label">ACTIVE</span>
             </div>
-
-            <div class="dashboard-card" id="stat-card-active">
-                <h3>Active</h3>
-                <p id="stat-active" class="stat-number stat-active">—</p>
+            <div class="kpi-item">
+                <span class="kpi-value neon-teal" id="stat-total">—</span>
+                <span class="kpi-label">TOTAL INCIDENTS</span>
             </div>
-
-            <div class="dashboard-card" id="stat-card-critical">
-                <h3>Critical</h3>
-                <p id="stat-critical" class="stat-number stat-critical">—</p>
+            <div class="kpi-item">
+                <span class="kpi-value neon-teal" id="open-shelters">—</span>
+                <span class="kpi-label">OPEN SHELTERS</span>
             </div>
-
+            <div class="kpi-item">
+                <span class="kpi-value neon-green" id="available-beds">—</span>
+                <span class="kpi-label">AVAILABLE BEDS</span>
+            </div>
+            <div class="kpi-item">
+                <span class="kpi-value" id="medical-shelters">—</span>
+                <span class="kpi-label">MEDICAL</span>
+            </div>
         </div>
 
-        <div class="map-card">
+        <!-- Workspace: Center + Right Intelligence -->
+        <div class="cc-workspace">
 
-    <div class="card-header">
+            <!-- ── Center Workspace ── -->
+            <main class="cc-center-p4">
 
-        <h2>🗺 Live Disaster Map</h2>
+                <!-- Live Disaster Map -->
+                <section class="map-container-p4" id="map-section" aria-label="Interactive Disaster Map">
+                    <div class="map-overlay-bar">
+                        <span class="map-title">LIVE DISASTER MAP</span>
+                        <span class="live-badge small">● LIVE</span>
+                    </div>
+                    <div class="map-floating-search">
+                        <input type="text" id="map-search-input" placeholder="Search city or lat, lon..." aria-label="Search coordinates or location">
+                    </div>
+                    <div class="map-floating-layers" role="group" aria-label="Map Layers">
+                        <button type="button" class="layer-btn active" data-layer="live">Live</button>
+                        <button type="button" class="layer-btn" data-layer="events">Events</button>
+                        <button type="button" class="layer-btn" data-layer="radar">Radar</button>
+                        <button type="button" class="layer-btn" data-layer="risk">Risk</button>
+                    </div>
 
-        <span class="status">
-            ● LIVE
-        </span>
+                    <div id="map" role="application" aria-label="Disaster situational map"></div>
 
-    </div>
+                    <div class="map-legend" aria-label="Map Legend">
+                        <span class="legend-item"><span class="legend-dot" style="background:#3B82F6;"></span>Flood</span>
+                        <span class="legend-item"><span class="legend-dot" style="background:#EF4444;"></span>Fire</span>
+                        <span class="legend-item"><span class="legend-dot" style="background:#F97316;"></span>Quake</span>
+                        <span class="legend-item"><span class="legend-dot" style="background:#A855F7;"></span>Cyclone</span>
+                        <span class="legend-item"><span class="legend-dot" style="background:#92400E;"></span>Landslide</span>
+                        <span class="legend-item"><span class="legend-dot" style="background:#10B981;"></span>Shelter</span>
+                    </div>
 
-    <div id="map"></div>
+                    <div class="map-floating-scrubber">
+                        <span class="scrubber-label">Timeline</span>
+                        <input type="range" min="0" max="100" value="100" class="scrubber" aria-label="Incident timeline filter">
+                        <span class="scrubber-time">Now</span>
+                    </div>
+                </section>
 
-</div>
+                <!-- Operational Overview Cards -->
+                <section class="operational-overview" id="weather-section" aria-label="Weather and Operational Overview">
+                    <!-- Weather -->
+                    <div class="ov-card">
+                        <h5>WEATHER</h5>
+                        <div class="ov-grid">
+                            <div class="ov-metric"><span class="ov-label">Temp</span><strong id="temperature">—</strong></div>
+                            <div class="ov-metric"><span class="ov-label">Feels Like</span><strong id="feels-like">—</strong></div>
+                            <div class="ov-metric"><span class="ov-label">Humidity</span><strong id="humidity">—</strong></div>
+                            <div class="ov-metric"><span class="ov-label">Wind</span><strong id="wind">—</strong></div>
+                            <div class="ov-metric ov-metric-wide"><small id="precipitation" class="ov-subtext">Precip: —</small></div>
+                        </div>
+                    </div>
 
-    </main>
+                    <!-- Environment -->
+                    <div class="ov-card">
+                        <h5>ENVIRONMENT</h5>
+                        <div class="ov-grid">
+                            <div class="ov-metric">
+                                <span class="ov-label">AQI</span>
+                                <strong id="aqi">—</strong>
+                                <small id="aqi-status">—</small>
+                            </div>
+                            <div class="ov-metric"><span class="ov-label">Pressure</span><strong id="pressure">—</strong></div>
+                            <div class="ov-metric"><span class="ov-label">Visibility</span><strong id="visibility">—</strong></div>
+                            <div class="ov-metric"><span class="ov-label">Clouds</span><strong id="clouds">—</strong></div>
+                        </div>
+                    </div>
 
-</div>
+                    <!-- Atmosphere & UV -->
+                    <div class="ov-card">
+                        <h5>ATMOSPHERE</h5>
+                        <div class="ov-grid">
+                            <div class="ov-metric"><span class="ov-label">Wind Dir</span><strong id="wind-direction">—</strong></div>
+                            <div class="ov-metric"><span class="ov-label">Sunrise</span><strong id="sunrise">—</strong></div>
+                            <div class="ov-metric"><span class="ov-label">Sunset</span><strong id="sunset">—</strong></div>
+                            <div class="ov-metric">
+                                <span class="ov-label">UV Index</span>
+                                <strong id="uv-index">—</strong>
+                                <small id="uv-level">—</small>
+                            </div>
+                        </div>
+                    </div>
 
-<!-- Sprint 3: Recent Incidents Panel -->
-<div class="incident-panel">
+                    <!-- Shelters & Nearest Safe Zone -->
+                    <div class="ov-card">
+                        <div class="ov-card-head">
+                            <h5>SHELTERS &amp; SAFE ZONE</h5>
+                            <button type="button" id="btn-open-shelters" class="ov-action-btn">All Shelters</button>
+                        </div>
+                        <div class="ov-grid">
+                            <div class="ov-metric"><span class="ov-label">Total Shelters</span><strong id="total-shelters">—</strong></div>
+                            <div class="ov-metric">
+                                <span class="ov-label">Nearest Open</span>
+                                <strong id="recommended-name">Enable GPS</strong>
+                                <small id="recommended-distance">—</small>
+                            </div>
+                            <div class="ov-metric ov-metric-wide">
+                                <small id="recommended-beds">Select location on map or enable GPS</small>
+                                <small id="recommended-status"></small>
+                                <small id="recommended-medical"></small>
+                                <a id="recommended-directions" href="#" target="_blank" rel="noopener noreferrer" class="ov-inline-link" style="display:none;">Get Directions ↗</a>
+                            </div>
+                        </div>
+                    </div>
 
-    <div class="incident-panel-header">
-        <div>
-            <h2>📢 Recent Incidents</h2>
-            <small id="incident-panel-count">Loading...</small>
+                    <!-- Predictive ML Risk Card -->
+                    <div class="ov-card">
+                        <h5>PREDICTIVE ML RISK</h5>
+                        <div class="ov-risk-body">
+                            <div class="ov-risk-top">
+                                <strong id="risk" class="ov-risk-badge">CHECKING</strong>
+                                <span id="risk-confidence" class="ov-confidence">—</span>
+                            </div>
+                            <small id="risk-factors-summary" class="ov-subtext">Evaluating atmospheric observations...</small>
+                            <small id="risk-updated" class="ov-subtext"></small>
+                            <small id="risk-disclaimer" class="ov-disclaimer"></small>
+                        </div>
+                    </div>
+
+                    <!-- 5-Day Forecast Strip -->
+                    <div class="ov-card ov-card-wide">
+                        <div class="ov-card-head">
+                            <h5>5-DAY METEOROLOGICAL FORECAST</h5>
+                            <span id="weather-city-label" class="ov-city-pill">Syncing...</span>
+                        </div>
+                        <div id="weather-forecast-strip" class="forecast-strip">
+                            <span class="no-data">Loading forecast...</span>
+                        </div>
+                        <small id="weather-source-note" class="ov-disclaimer" style="display:block;margin-top:8px;">Source attribution syncing...</small>
+                    </div>
+                </section>
+
+            </main>
+
+            <!-- ── Right Intelligence Panel ── -->
+            <aside class="cc-right-p4" aria-label="Alerts and Incident Activity">
+                <div class="intelligence-feed">
+                    <div class="feed-section">
+                        <h4>ACTIVE ALERTS</h4>
+                        <div id="weather-alerts" class="feed-list">
+                            <p class="no-data">Loading alerts...</p>
+                        </div>
+                    </div>
+
+                    <div class="feed-section flex-grow">
+                        <div class="feed-header-row">
+                            <h4>RECENT ACTIVITY</h4>
+                            <span id="incident-panel-count" class="count-badge">Loading...</span>
+                        </div>
+                        <div class="incident-filter-bar">
+                            <input type="text" id="inc-search-input" class="feed-search-input" placeholder="Search type or keyword..." aria-label="Search incidents">
+                            <div class="incident-filter-row">
+                                <select id="inc-filter-severity" class="feed-filter-select" aria-label="Filter by severity">
+                                    <option value="">All Severities</option>
+                                    <option value="CRITICAL">CRITICAL</option>
+                                    <option value="HIGH">HIGH</option>
+                                    <option value="MEDIUM">MEDIUM</option>
+                                    <option value="LOW">LOW</option>
+                                </select>
+                                <select id="inc-filter-status" class="feed-filter-select" aria-label="Filter by status">
+                                    <option value="">All Statuses</option>
+                                    <option value="ACTIVE">ACTIVE</option>
+                                    <option value="REPORTED">REPORTED</option>
+                                    <option value="UNDER_REVIEW">UNDER REVIEW</option>
+                                    <option value="VERIFIED">VERIFIED</option>
+                                    <option value="IN_PROGRESS">IN PROGRESS</option>
+                                    <option value="ESCALATING">ESCALATING</option>
+                                    <option value="STABLE">STABLE</option>
+                                    <option value="CONTAINED">CONTAINED</option>
+                                    <option value="RESOLVED">RESOLVED</option>
+                                    <option value="CLOSED">CLOSED</option>
+                                    <option value="REJECTED">REJECTED</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="incident-list" class="feed-list timeline-mode">
+                            <p class="no-data">No incidents yet.</p>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+        </div><!-- /cc-workspace -->
+    </div><!-- /cc-main-area -->
+
+    <!-- Floating AI Copilot -->
+    <div class="fab-container">
+        <div id="ai-copilot" class="ai-fab-panel collapsed" role="region" aria-label="ResQ AI Assistant">
+            <div class="copilot-header" onclick="toggleAICopilot()" role="button" tabindex="0" aria-label="Toggle AI Assistant panel">
+                <span>🤖 ResQ AI Assistant</span>
+                <button type="button" class="toggle-btn" aria-label="Collapse or expand AI chat">▲</button>
+            </div>
+            <div class="copilot-body">
+                <div id="chat-box" class="cc-chat-box" aria-live="polite"></div>
+                <div class="chat-input-wrapper">
+                    <input id="chat-input" placeholder="Ask ResQ AI..." autocomplete="off" aria-label="Message for ResQ AI">
+                    <input type="file" id="image-input" accept="image/jpeg,image/png,image/webp" hidden>
+                    <button type="button" id="upload-btn" class="glass-icon-btn" title="Upload disaster image (JPEG, PNG, WEBP)" aria-label="Upload image for disaster analysis" onclick="document.getElementById('image-input').click()">📷</button>
+                    <button id="send-btn" type="button" class="glass-send-btn" onclick="sendMessage()">Send</button>
+                    <button id="clear-chat-btn" type="button" class="glass-clear-btn" title="Clear conversation" aria-label="Clear chat session">🗑</button>
+                </div>
+                <div id="image-preview" class="image-preview" style="display:none;">
+                    <img id="preview-img" alt="Selected upload preview">
+                    <button id="remove-image" type="button" class="glass-clear-btn" aria-label="Remove attached image">✖</button>
+                </div>
+            </div>
         </div>
-        <button class="inc-refresh-btn" onclick="window.refreshAll && window.refreshAll()" title="Refresh">
-            🔄 Refresh
-        </button>
-    </div>
-
-    <div id="incident-list">
-        <p class="inc-empty">No incidents yet.</p>
+        <button type="button" class="ai-fab-btn" onclick="toggleAICopilot()" aria-label="Open ResQ AI Assistant">🤖</button>
     </div>
 
 </div>
 
-<div class="chat-card">
-
-    <div class="chat-header">
-
-        <div>
-            <h2>🤖 ResQ AI Assistant</h2>
-            <small>Your AI Disaster Response Companion</small>
+<!-- Glassmorphic Emergency Report Modal -->
+<div id="emergency-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="emergency-modal-title">
+    <div class="modal-dialog">
+        <div class="modal-header">
+            <h3 id="emergency-modal-title">⚠ REPORT EMERGENCY INCIDENT</h3>
+            <button type="button" class="modal-close-btn" id="btn-modal-close" aria-label="Close report modal">&times;</button>
         </div>
+        <div class="modal-body">
+            <div class="dispatch-disclaimer" role="note">
+                <strong>Important Notice:</strong> Submitting a report to ResQ AI logs it on this platform only and does <strong>NOT</strong> dispatch emergency responders or contact government authorities. Call <strong>112</strong> (India) immediately for life-threatening emergencies.
+            </div>
+            <form id="emergency-form">
+                <div class="modal-form-row">
+                    <div class="modal-form-group">
+                        <label for="modal-type">Disaster Type</label>
+                        <select id="modal-type" class="modal-select" required>
+                            <option value="FLOOD">🌊 Flood</option>
+                            <option value="FIRE">🔥 Fire</option>
+                            <option value="EARTHQUAKE">⛰️ Earthquake</option>
+                            <option value="CYCLONE">🌪️ Cyclone / Severe Storm</option>
+                            <option value="LANDSLIDE">🪨 Landslide</option>
+                            <option value="HEATWAVE">🌡️ Heatwave</option>
+                            <option value="LIGHTNING">⚡ Lightning</option>
+                            <option value="ROAD ACCIDENT">🚗 Road Accident</option>
+                            <option value="HAZMAT">☣️ Hazardous Material</option>
+                            <option value="OTHER">📍 Other Emergency</option>
+                        </select>
+                    </div>
+                    <div class="modal-form-group">
+                        <label for="modal-severity">Severity Level</label>
+                        <select id="modal-severity" class="modal-select" required>
+                            <option value="LOW">LOW (Advisory)</option>
+                            <option value="MEDIUM" selected>MEDIUM (Elevated Threat)</option>
+                            <option value="HIGH">HIGH (Severe Threat)</option>
+                            <option value="CRITICAL">CRITICAL (Life-Threatening)</option>
+                        </select>
+                    </div>
+                </div>
 
-        <button id="clear-chat-btn">
-            🗑 Clear Chat
-        </button>
+                <div class="modal-form-group">
+                    <label for="modal-location-desc">Location Landmark / Area (Optional — avoid private home address)</label>
+                    <input type="text" id="modal-location-desc" class="modal-input" placeholder="e.g. Near River Bridge, Sector 4">
+                </div>
 
+                <div class="modal-form-group">
+                    <label for="modal-description">Situation Description</label>
+                    <textarea id="modal-description" class="modal-textarea" rows="3" placeholder="Describe the incident, immediate hazards, and required assistance..." required></textarea>
+                </div>
+
+                <div class="modal-form-row">
+                    <div class="modal-form-group">
+                        <label for="modal-lat">Latitude</label>
+                        <input type="number" step="any" id="modal-lat" class="modal-input" placeholder="e.g. 19.8762" required>
+                    </div>
+                    <div class="modal-form-group">
+                        <label for="modal-lng">Longitude</label>
+                        <input type="number" step="any" id="modal-lng" class="modal-input" placeholder="e.g. 75.3433" required>
+                    </div>
+                </div>
+
+                <div class="coord-actions">
+                    <button type="button" id="btn-modal-gps" class="coord-btn">
+                        <span aria-hidden="true">📍</span> Use GPS Location
+                    </button>
+                    <button type="button" id="btn-modal-pick" class="coord-btn">
+                        <span aria-hidden="true">🗺</span> Pick on Map
+                    </button>
+                </div>
+
+                <div id="modal-feedback" class="modal-feedback" role="status" aria-live="polite"></div>
+            </form>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="btn-modal-cancel" class="btn-secondary">Cancel</button>
+            <button type="button" id="btn-modal-submit" class="btn-danger-submit">SUBMIT REPORT</button>
+        </div>
     </div>
+</div>
 
-    <!-- Quick Actions -->
+<!-- Incident Detail & Lifecycle Management Modal -->
+<div id="incident-detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="inc-detail-title">
+    <div class="modal-dialog modal-dialog-wide">
+        <div class="modal-header">
+            <h3 id="inc-detail-title">INCIDENT DETAILS</h3>
+            <button type="button" class="modal-close-btn" id="btn-inc-detail-close" aria-label="Close incident details modal">&times;</button>
+        </div>
+        <div class="modal-body modal-body-scroll">
+            <div class="inc-detail-meta">
+                <span id="inc-detail-severity" class="inc-sev-badge">—</span>
+                <span id="inc-detail-status-badge" class="inc-status-pill">—</span>
+                <span id="inc-detail-uid" class="inc-meta-text">—</span>
+                <span id="inc-detail-coords" class="inc-meta-text">—</span>
+                <span id="inc-detail-timestamp" class="inc-meta-text">—</span>
+            </div>
 
-    <div class="quick-actions">
+            <div class="detail-section-box">
+                <span class="ov-label">Operational Summary</span>
+                <p id="inc-detail-summary" class="detail-summary-text">Loading summary...</p>
+            </div>
 
-        <button onclick="quickAsk('What should I do during an earthquake?')">
-            🌍 Earthquake
-        </button>
+            <div class="detail-section-box">
+                <span class="ov-label">Update Lifecycle Status (Responder / Dispatcher / Admin)</span>
+                <div class="detail-action-row">
+                    <select id="inc-detail-status-select" class="modal-select" aria-label="New incident status">
+                        <option value="ACTIVE">ACTIVE</option>
+                        <option value="REPORTED">REPORTED</option>
+                        <option value="UNDER_REVIEW">UNDER_REVIEW</option>
+                        <option value="VERIFIED">VERIFIED</option>
+                        <option value="IN_PROGRESS">IN_PROGRESS</option>
+                        <option value="ESCALATING">ESCALATING</option>
+                        <option value="STABLE">STABLE</option>
+                        <option value="CONTAINED">CONTAINED</option>
+                        <option value="RESOLVED">RESOLVED</option>
+                        <option value="CLOSED">CLOSED</option>
+                        <option value="REJECTED">REJECTED</option>
+                    </select>
+                    <input type="text" id="inc-detail-note" class="modal-input" placeholder="Optional dispatch / responder note...">
+                    <button type="button" id="btn-inc-update-status" class="ov-action-btn ov-btn-primary">Update Status</button>
+                </div>
+            </div>
 
-        <button onclick="quickAsk('How can I stay safe during a flood?')">
-            🌊 Flood
-        </button>
+            <div class="detail-section-box">
+                <span class="ov-label">Edit Incident Details</span>
+                <div class="modal-form-row">
+                    <div class="modal-form-group">
+                        <label for="inc-detail-edit-severity">Severity</label>
+                        <select id="inc-detail-edit-severity" class="modal-select">
+                            <option value="LOW">LOW</option>
+                            <option value="MEDIUM">MEDIUM</option>
+                            <option value="HIGH">HIGH</option>
+                            <option value="CRITICAL">CRITICAL</option>
+                        </select>
+                    </div>
+                    <div class="modal-form-group">
+                        <label for="inc-detail-edit-desc">Description</label>
+                        <input type="text" id="inc-detail-edit-desc" class="modal-input" placeholder="Updated incident details...">
+                    </div>
+                </div>
+                <button type="button" id="btn-inc-save-details" class="ov-action-btn">Save Changes</button>
+            </div>
 
-        <button onclick="quickAsk('Fire safety tips')">
-            🔥 Fire
-        </button>
+            <div class="detail-section-box">
+                <span class="ov-label">Event Audit Timeline</span>
+                <div id="inc-detail-timeline" class="timeline-events-list">
+                    <p class="no-data">Loading timeline...</p>
+                </div>
+            </div>
 
-        <button onclick="quickAsk('Give me first aid for burns')">
-            🩹 First Aid
-        </button>
-
-        <button onclick="quickAsk('Emergency kit checklist')">
-            🎒 Emergency Kit
-        </button>
-
+            <div id="inc-detail-feedback" class="modal-feedback" role="status" aria-live="polite"></div>
+        </div>
+        <div class="modal-footer modal-footer-split">
+            <button type="button" id="btn-inc-delete" class="btn-danger-outline">Delete Incident</button>
+            <div style="display:flex; gap:10px;">
+                <button type="button" id="btn-inc-focus-map" class="btn-secondary">Focus on Map</button>
+                <button type="button" id="btn-inc-detail-done" class="btn-secondary">Close</button>
+            </div>
+        </div>
     </div>
-
-    <!-- Chat Messages -->
-
-    <div id="chat-box"></div>
-
-    <!-- Chat Input -->
-
-    <div class="chat-input">
-
-    <input
-        id="chat-input"
-        placeholder="Ask ResQ AI anything about disasters..."
-        autocomplete="off">
-
-    <!-- Hidden file input -->
-    <input
-        type="file"
-        id="image-input"
-        accept="image/*"
-        hidden>
-
-    <!-- Upload button -->
-    <button
-        type="button"
-        id="upload-btn"
-        onclick="document.getElementById('image-input').click()">
-
-        📷
-
-    </button>
-
-    <button
-        id="send-btn"
-        type="button"
-        onclick="sendMessage()">
-
-        Send
-
-    </button>
-
 </div>
 
-<!-- Image Preview -->
+<!-- Emergency Shelters & Capacity Operations Modal -->
+<div id="shelters-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shelters-modal-title">
+    <div class="modal-dialog modal-dialog-wide">
+        <div class="modal-header">
+            <h3 id="shelters-modal-title">⌂ EMERGENCY SHELTERS &amp; CAPACITY</h3>
+            <button type="button" class="modal-close-btn" id="btn-shelters-close" aria-label="Close shelters modal">&times;</button>
+        </div>
+        <div class="modal-body modal-body-scroll">
+            <div class="shelter-toolbar">
+                <input type="text" id="shelter-search-input" class="modal-input" placeholder="Search shelters by name or address..." aria-label="Search shelters">
+                <label class="shelter-filter-toggle">
+                    <input type="checkbox" id="shelter-open-only">
+                    <span>Open Only</span>
+                </label>
+                <button type="button" id="btn-toggle-add-shelter" class="ov-action-btn ov-btn-primary">+ Add Shelter</button>
+            </div>
 
-<div id="image-preview" class="image-preview" style="display:none;">
+            <div id="add-shelter-form-box" class="detail-section-box" style="display:none; margin-top:12px;">
+                <span class="ov-label">Register Emergency Shelter (Admin / Dispatcher)</span>
+                <form id="add-shelter-form">
+                    <div class="modal-form-row">
+                        <div class="modal-form-group">
+                            <label for="new-shelter-name">Shelter Name</label>
+                            <input type="text" id="new-shelter-name" class="modal-input" placeholder="e.g. City Auditorium" required>
+                        </div>
+                        <div class="modal-form-group">
+                            <label for="new-shelter-address">Address</label>
+                            <input type="text" id="new-shelter-address" class="modal-input" placeholder="Sector / Street">
+                        </div>
+                    </div>
+                    <div class="modal-form-row">
+                        <div class="modal-form-group">
+                            <label for="new-shelter-lat">Latitude</label>
+                            <input type="number" step="any" id="new-shelter-lat" class="modal-input" placeholder="e.g. 19.8762" required>
+                        </div>
+                        <div class="modal-form-group">
+                            <label for="new-shelter-lng">Longitude</label>
+                            <input type="number" step="any" id="new-shelter-lng" class="modal-input" placeholder="e.g. 75.3433" required>
+                        </div>
+                    </div>
+                    <div class="modal-form-row">
+                        <div class="modal-form-group">
+                            <label for="new-shelter-capacity">Bed Capacity</label>
+                            <input type="number" min="1" id="new-shelter-capacity" class="modal-input" value="150" required>
+                        </div>
+                        <div class="modal-form-group">
+                            <label for="new-shelter-occupied">Occupied</label>
+                            <input type="number" min="0" id="new-shelter-occupied" class="modal-input" value="0" required>
+                        </div>
+                    </div>
+                    <div class="modal-form-row">
+                        <div class="modal-form-group">
+                            <label for="new-shelter-phone">Contact Phone</label>
+                            <input type="text" id="new-shelter-phone" class="modal-input" placeholder="+91 ...">
+                        </div>
+                        <div class="modal-form-group">
+                            <label for="new-shelter-status">Status</label>
+                            <select id="new-shelter-status" class="modal-select">
+                                <option value="OPEN">OPEN</option>
+                                <option value="FULL">FULL</option>
+                                <option value="CLOSED">CLOSED</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="shelter-resources-checks">
+                        <label><input type="checkbox" id="new-shelter-medical"> Medical</label>
+                        <label><input type="checkbox" id="new-shelter-food" checked> Food</label>
+                        <label><input type="checkbox" id="new-shelter-water" checked> Water</label>
+                        <label><input type="checkbox" id="new-shelter-electricity" checked> Power</label>
+                        <label><input type="checkbox" id="new-shelter-internet"> Internet</label>
+                    </div>
+                    <button type="button" id="btn-add-shelter-submit" class="ov-action-btn ov-btn-primary" style="margin-top:10px;">Create Shelter</button>
+                </form>
+            </div>
 
-    <img id="preview-img">
-
-    <button
-        id="remove-image"
-        type="button">
-
-        ✖
-
-    </button>
-
+            <div id="shelters-modal-feedback" class="modal-feedback" role="status" aria-live="polite"></div>
+            <div id="shelters-modal-list" class="shelters-cards-grid">
+                <p class="no-data">Loading shelters...</p>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="btn-shelters-done" class="btn-secondary">Close</button>
+        </div>
+    </div>
 </div>
-
-</div>
-
-
 {% endblock %}
 
 {% block scripts %}
-
 <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 <script src="{{ url_for('static', filename='js/map.js') }}"></script>
-<script src="{{ url_for('static', filename='js/incident_map.js') }}"></script>
-<script src="{{ url_for('static', filename='js/report.js') }}"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script src="{{ url_for('static', filename='js/chat.js') }}"></script>
-
 {% endblock %}

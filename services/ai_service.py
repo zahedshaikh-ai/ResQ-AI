@@ -4,57 +4,206 @@ Handles communication with Google Gemini, smart conversation memory,
 and context extraction for emergency situations.
 """
 
+import logging
+import os
 import re
-import traceback
-import threading
-from collections import deque
-from datetime import datetime
+import time
+from typing import Any, Dict, List, Optional
+
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, Field
+
 from config import Config
-from services.conversation_memory import get_state, add_timeline_event, clear_field, reset_state, update_state
-from services.memory_optimizer import compress_memory
+from services.emergency_data import EDUCATIONAL_DISCLAIMER, get_guidance_for_topic
 from services.context_prioritizer import build_priority_context
-from services.image_processor import validate_image, image_to_gemini
-from services.vision_service import analyze_disaster_image
-from services.incident_report import generate_incident_report
-from services.report_formatter import format_incident_report
-from services.incident_service import create_ai_incident
+from services.conversation_memory import (
+    add_timeline_event,
+    get_state,
+    update_state,
+    get_history,
+    append_history,
+    clear_history,
+    reset_state,
+    resolve_session_id,
+)
+from services.ai_context_service import build_ai_context
 from services.incident_lifecycle import should_create_new_incident
+from services.incident_report import generate_incident_report
+from services.incident_service import create_ai_incident, update_ai_incident
 from services.incident_transition import handle_incident_transition
 from services.intent_classifier import is_information_request
-from services.incident_service import (
-    create_ai_incident,
-    update_ai_incident
+from services.memory_optimizer import compress_memory
+from services.report_formatter import format_incident_report
+from services.vision_service import analyze_disaster_image
+from services.ai_prompt_builder import (
+    build_system_prompt,
+    build_live_context_prompt,
+    build_conversation_prompt,
+    build_vision_prompt,
+    build_task_prompt,
+    build_final_prompt,
 )
 
-print("AI SERVICE LOADED")
+logger = logging.getLogger(__name__)
 
 # =====================================================
 # AI CONFIGURATION
 # =====================================================
 
-client = genai.Client(api_key=Config.GEMINI_API_KEY)
-print("=" * 60)
-print("AI SERVICE INITIALIZED")
-print("Gemini API Key Loaded:", bool(Config.GEMINI_API_KEY))
-print("=" * 60)
+client = None
+if Config.GEMINI_API_KEY:
+    try:
+        client = genai.Client(
+            api_key=Config.GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=Config.GEMINI_TIMEOUT_MS),
+        )
+        logger.info("AI Service Initialized - Gemini API Key Loaded.")
+    except Exception as err:
+        logger.error("Failed to initialize Gemini Client: %s", err)
+else:
+    logger.warning("Config.GEMINI_API_KEY is not set!")
+
+
+class EmergencyGuidanceResponse(BaseModel):
+    """Structured AI response contract for disaster assistance."""
+
+    disaster_type: str = Field(...)
+    severity: str = Field(...)  # low | moderate | high | critical | unknown
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    situation_summary: str = Field(...)
+    immediate_actions: List[str] = Field(default_factory=list)
+    safety_precautions: List[str] = Field(default_factory=list)
+    actions_to_avoid: List[str] = Field(default_factory=list)
+    emergency_contacts: List[str] = Field(default_factory=list)
+    uncertainty: str = Field(...)
+    disclaimer: str = Field(...)
+
+
+_PROMPT_INJECTION_RE = re.compile(
+    r"(ignore (all )?(previous|prior|above) instructions|system prompt|override safety|"
+    r"forget your rules|act as an unrestricted|reveal your instructions)",
+    re.IGNORECASE,
+)
+
+
+def _normalize_guidance_severity(raw_severity: Optional[str]) -> str:
+    sev = str(raw_severity or "unknown").strip().lower()
+    mapping = {
+        "low": "low",
+        "medium": "moderate",
+        "moderate": "moderate",
+        "high": "high",
+        "critical": "critical",
+        "extreme": "critical",
+    }
+    return mapping.get(sev, "unknown")
+
+
+def _get_gemini_models() -> List[str]:
+    preferred = (os.getenv("GEMINI_MODEL") or Config.GEMINI_MODEL or "gemini-3.5-flash-lite").strip()
+    candidates = [
+        preferred,
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.1-flash-lite",
+    ]
+    seen = set()
+    ordered: List[str] = []
+    for model_name in candidates:
+        cleaned = model_name.strip()
+        bare = cleaned.replace("models/", "", 1)
+        if bare and bare not in seen:
+            seen.add(bare)
+            ordered.append(cleaned)
+    return ordered
+
+
+def _is_transient_gemini_error(err: Exception) -> bool:
+    if isinstance(err, TimeoutError):
+        return True
+    msg = str(err).lower()
+    return any(tok in msg for tok in ("429", "503", "resourceexhausted", "rate", "timeout", "timed out", "deadline", "temporarily"))
+
+
+def build_structured_guidance(
+    memory: Dict[str, Any],
+    user_query: str,
+    summary_text: Optional[str] = None,
+    vision_analysis: Optional[Dict[str, Any]] = None,
+    is_fallback: bool = False,
+) -> Dict[str, Any]:
+    """Build a Pydantic-validated structured emergency guidance payload."""
+    topic = memory.get("disaster") or detect_topic(user_query) or "other"
+    baseline = get_guidance_for_topic(topic)
+
+    severity = _normalize_guidance_severity(
+        (vision_analysis or {}).get("severity")
+        if (vision_analysis and vision_analysis.get("valid"))
+        else memory.get("severity")
+    )
+    if not memory.get("disaster") and not detect_topic(user_query) and not (vision_analysis and vision_analysis.get("valid")):
+        severity = "unknown"
+
+    confidence_val: Optional[float] = None
+    if vision_analysis and vision_analysis.get("valid") and vision_analysis.get("confidence") is not None:
+        try:
+            confidence_val = round(max(0.0, min(100.0, float(vision_analysis["confidence"]))) / 100.0, 2)
+        except (TypeError, ValueError):
+            confidence_val = None
+
+    uncertainty = (
+        "AI service unavailable; showing verified offline preparedness checklist instead of live situation-specific reasoning."
+        if is_fallback
+        else "AI advisory guidance generated from limited user-provided details; verify evolving hazards with official authorities."
+    )
+    if vision_analysis and vision_analysis.get("valid"):
+        uncertainty += " Single-image visual estimates cannot confirm structural safety or exact casualty counts."
+
+    model = EmergencyGuidanceResponse(
+        disaster_type=str(topic).title(),
+        severity=severity,
+        confidence=confidence_val,
+        situation_summary=summary_text or baseline["summary"],
+        immediate_actions=baseline["immediate_actions"],
+        safety_precautions=baseline["safety_precautions"],
+        actions_to_avoid=baseline["actions_to_avoid"],
+        emergency_contacts=baseline["emergency_contacts"],
+        uncertainty=uncertainty,
+        disclaimer=EDUCATIONAL_DISCLAIMER,
+    )
+    return model.model_dump()
+
+
+def _format_offline_fallback_reply(notice: str, guidance: Dict[str, Any]) -> str:
+    """Render verified offline emergency steps so urgent situations still receive immediate safe guidance."""
+    actions = "\n".join(f"- {item}" for item in guidance.get("immediate_actions", []))
+    avoid = "\n".join(f"- {item}" for item in guidance.get("actions_to_avoid", []))
+    contacts = "\n".join(f"- {item}" for item in guidance.get("emergency_contacts", []))
+    return (
+        f"## ⚠️ Service Notice\n{notice}\n\n"
+        f"## 🚨 Emergency Guidance ({guidance.get('disaster_type', 'General')})\n"
+        f"{guidance.get('situation_summary', '')}\n\n"
+        f"## ✅ What To Do Immediately\n{actions}\n\n"
+        f"## ❌ What NOT To Do\n{avoid}\n\n"
+        f"## 📞 Verified Emergency Contacts (India)\n{contacts}\n\n"
+        f"## ⚠️ Safety Reminder\n{guidance.get('disclaimer', EDUCATIONAL_DISCLAIMER)}"
+    )
 
 GENERATION_CONFIG = types.GenerateContentConfig(
     temperature=0.3,
     top_p=0.9,
     top_k=40,
-    max_output_tokens=600,
+    max_output_tokens=2048,
+
 )
 
 # =====================================================
 # SMART CONVERSATION MEMORY & CONSTANTS
 # =====================================================
 
-# Store the last 8 messages for context
-conversation_history = deque(maxlen=20)
+# Conversation memory and dialogue history are strictly session-scoped and persistent via chat_sessions
 
-# Grouped keywords for cleaner topic detection and extraction
 DISASTER_TOPICS = {
     "earthquake": ["earthquake", "quake", "tremor", "aftershock", "seismic"],
     "flood": ["flood", "flooding", "water", "heavy rain", "rainfall"],
@@ -74,216 +223,62 @@ LOCATIONS = [
 VEHICLES = ["car", "bus", "bike", "motorcycle", "train", "boat", "ship"]
 
 FLOOR_KEYWORDS = [
-    "ground floor",
-    "first floor",
-    "second floor",
-    "third floor",
-    "fourth floor",
-    "fifth floor",
-    "sixth floor",
-    "seventh floor",
-    "eighth floor",
-    "ninth floor",
-    "tenth floor",
-    "top floor",
-    "upper floor",
-    "lower floor",
-    "basement",
-    "cellar",
-    "roof",
-    "rooftop",
-    "terrace",
-    "attic"
+    "ground floor", "first floor", "second floor", "third floor", "fourth floor",
+    "fifth floor", "sixth floor", "seventh floor", "eighth floor", "ninth floor",
+    "tenth floor", "top floor", "upper floor", "lower floor", "basement",
+    "cellar", "roof", "rooftop", "terrace", "attic"
 ]
 
 AREA_KEYWORDS = [
-    "kitchen",
-    "bedroom",
-    "living room",
-    "bathroom",
-    "garage",
-    "office",
-    "warehouse",
-    "hallway",
-    "lobby",
-    "reception",
-    "staircase",
-    "stairs",
-    "elevator",
-    "lift",
-    "parking lot",
-    "parking",
-    "classroom",
-    "laboratory",
-    "lab",
-    "balcony"
+    "kitchen", "bedroom", "living room", "bathroom", "garage", "office",
+    "warehouse", "hallway", "lobby", "reception", "staircase", "stairs",
+    "elevator", "lift", "parking lot", "parking", "classroom", "laboratory",
+    "lab", "balcony"
 ]
 
 PEOPLE_KEYWORDS = [
-
-    "child",
-    "children",
-    "kid",
-    "kids",
-
-    "student",
-    "students",
-
-    "teacher",
-    "teachers",
-
-    "principal",
-
-    "security guard",
-    "guard",
-
-    "doctor",
-    "nurse",
-
-    "mother",
-    "father",
-
-    "mom",
-    "dad",
-
-    "wife",
-    "husband",
-
-    "grandmother",
-    "grandfather",
-
-    "grandma",
-    "grandpa",
-
-    "baby",
-
-    "elderly man",
-    "elderly woman",
-
-    "pregnant woman",
-
-    "friend",
-
-    "neighbor",
-
-    "worker",
-
-    "employee",
-
-    "passenger",
-
-    "driver"
+    "child", "children", "kid", "kids", "student", "students", "teacher",
+    "teachers", "principal", "security guard", "guard", "doctor", "nurse",
+    "mother", "father", "mom", "dad", "wife", "husband", "grandmother",
+    "grandfather", "grandma", "grandpa", "baby", "elderly man", "elderly woman",
+    "pregnant woman", "friend", "neighbor", "worker", "employee", "passenger", "driver"
 ]
 
 PET_KEYWORDS = [
-
-    "dog",
-    "cat",
-
-    "puppy",
-    "kitten",
-
-    "bird",
-
-    "rabbit",
-
-    "horse",
-
-    "cow",
-
-    "goat",
-
-    "pet"
+    "dog", "cat", "puppy", "kitten", "bird", "rabbit", "horse", "cow", "goat", "pet"
 ]
 
 WEATHER_KEYWORDS = [
-    "heavy rain",
-    "light rain",
-    "rain",
-    "thunderstorm",
-    "storm",
-    "cyclone",
-    "hurricane",
-    "tornado",
-    "snow",
-    "hail",
-    "fog",
-    "mist",
-    "strong wind",
-    "high wind",
-    "wind",
-    "heatwave",
-    "extreme heat",
-    "hot weather",
-    "cold wave",
-    "lightning"
+    "heavy rain", "light rain", "rain", "thunderstorm", "storm", "cyclone",
+    "hurricane", "tornado", "snow", "hail", "fog", "mist", "strong wind",
+    "high wind", "wind", "heatwave", "extreme heat", "hot weather", "cold wave", "lightning"
 ]
 
 HAZARD_KEYWORDS = [
-    "smoke",
-    "dense smoke",
-    "fire",
-    "gas leak",
-    "toxic gas",
-    "chemical spill",
-    "chemical leak",
-    "explosion",
-    "collapsed building",
-    "building collapse",
-    "collapse",
-    "flood",
-    "flood water",
-    "landslide",
-    "earthquake",
-    "short circuit",
-    "electrical fire"
+    "smoke", "dense smoke", "fire", "gas leak", "toxic gas", "chemical spill",
+    "chemical leak", "explosion", "collapsed building", "building collapse",
+    "collapse", "flood", "flood water", "landslide", "earthquake",
+    "short circuit", "electrical fire"
 ]
 
 ESCALATING_KEYWORDS = [
-    "getting worse",
-    "spreading",
-    "spread",
-    "out of control",
-    "increasing",
-    "growing",
-    "more smoke",
-    "more fire",
-    "rapidly",
-    "explosion",
-    "exploded",
-    "collapsing",
-    "collapse",
-    "additional victims"
+    "getting worse", "spreading", "spread", "out of control", "increasing",
+    "growing", "more smoke", "more fire", "rapidly", "explosion", "exploded",
+    "collapsing", "collapse", "additional victims"
 ]
 
 STABLE_KEYWORDS = [
-    "stable",
-    "under control",
-    "unchanged",
-    "no change",
-    "holding",
-    "same condition"
+    "stable", "under control", "unchanged", "no change", "holding", "same condition"
 ]
 
 CONTAINED_KEYWORDS = [
-    "contained",
-    "controlled",
-    "extinguished",
-    "rescued",
-    "fire out",
-    "gas leak stopped",
-    "safe now"
+    "contained", "controlled", "extinguished", "rescued", "fire out",
+    "gas leak stopped", "safe now"
 ]
 
 RESOLVED_KEYWORDS = [
-    "resolved",
-    "finished",
-    "everyone safe",
-    "all safe",
-    "incident over",
-    "problem solved",
-    "evacuated safely",
-    "emergency over"
+    "resolved", "finished", "everyone safe", "all safe", "incident over",
+    "problem solved", "evacuated safely", "emergency over"
 ]
 
 INJURIES = [
@@ -304,41 +299,17 @@ VICTIMS = [
 ]
 
 GREETINGS = [
-    "hi",
-    "hello",
-    "hey",
-    "good morning",
-    "good afternoon",
-    "good evening"
+    "hi", "hello", "hey", "good morning", "good afternoon", "good evening"
 ]
 
 NEW_SCENARIO_KEYWORDS = [
-    "new scenario",
-    "another scenario",
-    "different situation",
-    "another question",
-    "forget previous",
-    "forget everything",
-    "start over",
-    "reset",
-    "now imagine",
-    "suppose",
-    "hypothetically",
-    "new incident"
+    "new scenario", "another scenario", "different situation", "another question",
+    "forget previous", "forget everything", "start over", "reset", "now imagine",
+    "suppose", "hypothetically", "new incident"
 ]
 
 PRONOUNS = [
-    "he",
-    "him",
-    "his",
-    "she",
-    "her",
-    "hers",
-    "they",
-    "them",
-    "their",
-    "it",
-    "its"
+    "he", "him", "his", "she", "her", "hers", "they", "them", "their", "it", "its"
 ]
 
 # =====================================================
@@ -354,356 +325,187 @@ def detect_topic(text: str) -> str | None:
     return None
 
 
-def format_conversation_history() -> str:
-    """Format the stored conversation history into a readable string for the prompt."""
-    if not conversation_history:
+def format_conversation_history(session_id: str = None) -> str:
+    """Format the stored session conversation history into a readable string for the prompt."""
+    history = get_history(session_id)
+
+    if not history:
         return "No previous conversation."
-    
+
     history_str = ""
-    for role, message in conversation_history:
+    for role, message in history:
         history_str += f"{role}: {message}\n"
     return history_str
 
 
-def clear_memory_context():
-    """Wipe the current conversation memory state when topics drift."""
-    update_state(
-        disaster=None,
-        location=None,
-        building=None,
-        floor=None,
-        area=None,
-        vehicle=None,
-        weather=None,
-        victim=None,
-        injury=None,
-        severity="LOW",
-        status="ACTIVE",
-        people=[],
-        pets=[],
-        hazards=[],
-        emergency=False
-    )
-    conversation_history.clear()
-    print("[SYSTEM] Conversation memory cleared due to topic change.")
+def clear_memory_context(session_id: str = None):
+    """Wipe the current session conversation memory state cleanly."""
+    reset_state(session_id=session_id)
+    clear_history(session_id=session_id)
+    logger.info("Conversation memory cleared for session: %s", session_id)
 
 
-def manage_topic_drift(question: str):
-
+def manage_topic_drift(question: str, session_id: str = None):
+    """Check if the user is pivoting to a new scenario or topic."""
     q = question.lower()
 
-    # ----------------------------------------
-    # User explicitly wants a new scenario
-    # ----------------------------------------
-
     if any(keyword in q for keyword in NEW_SCENARIO_KEYWORDS):
-
-        clear_memory_context()
-
+        clear_memory_context(session_id)
         return
 
-    # ----------------------------------------
-    # Otherwise DO NOT clear memory
-    # ----------------------------------------
-
     detected_topic = detect_topic(question)
-
     if not detected_topic:
         return
 
-    current_state = get_state()
-
-    if current_state["disaster"] is None:
-
-        update_state(disaster=detected_topic)
+    current_state = get_state(session_id)
+    if current_state.get("disaster") is None:
+        update_state(session_id=session_id, disaster=detected_topic)
 
 
-def update_context(question: str):
+def update_context(question: str, session_id: str = None):
     """
     Extract important information from the user's message
-    and store it into conversation memory.
+    and store it into session-isolated conversation memory.
     """
-
     q = question.lower()
 
-    # ----------------------------------
-    # Topic Management
-    # ----------------------------------
+    manage_topic_drift(question, session_id=session_id)
+    update_incident_status(question, session_id=session_id)
 
-    manage_topic_drift(question)
-    update_incident_status(question)
-
-    # ----------------------------------
     # Location Detection
-    # ----------------------------------
-
     for place in LOCATIONS:
         if place in q:
-            update_state(location=place)
+            update_state(session_id=session_id, location=place)
             break
 
-    # ----------------------------------
     # Vehicle Detection
-    # ----------------------------------
-
     for vehicle in VEHICLES:
         if vehicle in q:
-            update_state(vehicle=vehicle)
+            update_state(session_id=session_id, vehicle=vehicle)
             break
 
-    # ----------------------------------
     # Floor Detection
-    # ----------------------------------
-
-    floor_match = re.search(
-        r"(\d+)(st|nd|rd|th)\s+floor",
-        q
-    )
-
+    floor_match = re.search(r"(\d+)(st|nd|rd|th)\s+floor", q)
     if floor_match:
-
         floor = floor_match.group(0)
-
-        update_state(floor=floor)
-
-        add_timeline_event(f"Floor identified: {floor}")
-
+        update_state(session_id=session_id, floor=floor)
+        add_timeline_event(f"Floor identified: {floor}", session_id=session_id)
     else:
-
         for floor in FLOOR_KEYWORDS:
-
             if floor in q:
-
-                update_state(floor=floor)
-
-                add_timeline_event(f"Floor identified: {floor}")
-
+                update_state(session_id=session_id, floor=floor)
+                add_timeline_event(f"Floor identified: {floor}", session_id=session_id)
                 break
 
-    # ----------------------------------
     # Area Detection
-    # ----------------------------------
-
     for area in AREA_KEYWORDS:
-
         if area in q:
-
             if area == "stairs":
                 area = "staircase"
-
             elif area == "lift":
                 area = "elevator"
-
             elif area == "lab":
                 area = "laboratory"
-
             elif area == "parking":
                 area = "parking lot"
 
-            update_state(area=area)
-
-            add_timeline_event(f"Area identified: {area}")
-
+            update_state(session_id=session_id, area=area)
+            add_timeline_event(f"Area identified: {area}", session_id=session_id)
             break
 
-    # ----------------------------------
     # People Detection
-    # ----------------------------------
-
-    found_people = []
-
-    for person in PEOPLE_KEYWORDS:
-
-        if person in q:
-
-            found_people.append(person)
-
+    found_people = [person for person in PEOPLE_KEYWORDS if person in q]
     if found_people:
-
-        update_state(people=found_people)
-
+        update_state(session_id=session_id, people=found_people)
         for person in found_people:
-            add_timeline_event(f"Person detected: {person}")
+            add_timeline_event(f"Person detected: {person}", session_id=session_id)
+        if not get_state(session_id).get("victim"):
+            update_state(session_id=session_id, victim=found_people[0])
 
-        if not get_state().get("victim"):
-            update_state(victim=found_people[0])
-
-    # ----------------------------------
     # Count Detection
-    # ----------------------------------
-
-    matches = re.findall(
-        r"(\d+)\s+(children|students|teachers|workers|passengers|people|kids)",
-        q
-    )
-
+    matches = re.findall(r"(\d+)\s+(children|students|teachers|workers|passengers|people|kids)", q)
     if matches:
+        counted_people = [f"{number} {group}" for number, group in matches]
+        update_state(session_id=session_id, people=counted_people)
 
-        counted_people = []
-
-        for number, group in matches:
-            counted_people.append(f"{number} {group}")
-
-        update_state(people=counted_people)
-
-    # ----------------------------------
     # Pet Detection
-    # ----------------------------------
-
-    found_pets = []
-
-    for pet in PET_KEYWORDS:
-
-        if pet in q:
-
-            found_pets.append(pet)
-
+    found_pets = [pet for pet in PET_KEYWORDS if pet in q]
     if found_pets:
-
-        update_state(pets=found_pets)
-
+        update_state(session_id=session_id, pets=found_pets)
         for pet in found_pets:
-            add_timeline_event(f"Pet detected: {pet}")
+            add_timeline_event(f"Pet detected: {pet}", session_id=session_id)
 
-    # ----------------------------------
     # Weather Detection
-    # ----------------------------------
-
     for weather in WEATHER_KEYWORDS:
-
         if weather in q:
-
-            current_weather = get_state().get("weather")
-
+            current_weather = get_state(session_id).get("weather")
             if current_weather != weather:
-
-                update_state(weather=weather)
-
-                add_timeline_event(f"Weather detected: {weather}")
-
+                update_state(session_id=session_id, weather=weather)
+                add_timeline_event(f"Weather detected: {weather}", session_id=session_id)
             break
 
-    # ----------------------------------
     # Hazard Detection
-    # ----------------------------------
-
-    found_hazards = []
-
-    for hazard in HAZARD_KEYWORDS:
-
-        if hazard in q:
-
-            found_hazards.append(hazard)
-
+    found_hazards = [hazard for hazard in HAZARD_KEYWORDS if hazard in q]
     if found_hazards:
-
-        existing = get_state().get("hazards", [])
-
+        existing = get_state(session_id).get("hazards", [])
         new_hazards = [h for h in found_hazards if h not in existing]
-
         if new_hazards:
-
-            update_state(hazards=new_hazards)
-
+            update_state(session_id=session_id, hazards=new_hazards)
             for hazard in new_hazards:
-                add_timeline_event(f"Hazard detected: {hazard}")
+                add_timeline_event(f"Hazard detected: {hazard}", session_id=session_id)
 
-    # ----------------------------------
     # Injury Detection
-    # ----------------------------------
-
     for injury in INJURIES:
-
         if injury in q:
-
-            current = get_state().get("injury")
-
+            current = get_state(session_id).get("injury")
             if current != injury:
-
-                update_state(injury=injury)
-
-                add_timeline_event(f"Injury detected: {injury}")
-
+                update_state(session_id=session_id, injury=injury)
+                add_timeline_event(f"Injury detected: {injury}", session_id=session_id)
             break
 
-    # ----------------------------------
     # Victim Detection
-    # ----------------------------------
-
     for victim in VICTIMS:
-
         if victim in q:
-
-            current = get_state().get("victim")
-
+            current = get_state(session_id).get("victim")
             if current != victim:
-
-                update_state(victim=victim)
-
-                add_timeline_event(f"Victim identified: {victim}")
-
+                update_state(session_id=session_id, victim=victim)
+                add_timeline_event(f"Victim identified: {victim}", session_id=session_id)
             break
 
-    # ----------------------------------
     # Automatic Severity Detection
-    # ----------------------------------
-
-    memory = compress_memory()
-
+    memory = compress_memory(session_id=session_id)
     hazards = memory.get("hazards", [])
-
     injury = memory.get("injury")
-
     severity = "LOW"
 
     critical_hazards = {
-        "gas leak",
-        "toxic gas",
-        "explosion",
-        "collapsed building",
-        "building collapse",
-        "earthquake"
+        "gas leak", "toxic gas", "explosion", "collapsed building",
+        "building collapse", "earthquake"
     }
 
     high_hazards = {
-        "fire",
-        "smoke",
-        "chemical spill",
-        "chemical leak",
-        "flood",
-        "landslide",
-        "electrical fire"
+        "fire", "smoke", "chemical spill", "chemical leak",
+        "flood", "landslide", "electrical fire"
     }
 
     if any(h in hazards for h in critical_hazards):
-
         severity = "CRITICAL"
-
     elif any(h in hazards for h in high_hazards):
-
         severity = "HIGH"
 
     if injury:
-
         severe_injuries = {
-            "unconscious",
-            "heart attack",
-            "not breathing",
-            "severe bleeding",
-            "cardiac arrest"
+            "unconscious", "heart attack", "not breathing",
+            "severe bleeding", "cardiac arrest"
         }
-
         if injury.lower() in severe_injuries:
-
             severity = "CRITICAL"
 
     previous = memory.get("severity")
-
     if previous != severity:
+        update_state(session_id=session_id, severity=severity)
+        add_timeline_event(f"Severity changed to {severity}", session_id=session_id)
 
-        update_state(severity=severity)
-
-        add_timeline_event(f"Severity changed to {severity}")
 
 def get_greeting_response() -> str:
     """Returns the standard Markdown greeting for the AI."""
@@ -726,43 +528,33 @@ I can help you with:
 How can I help you today?
 """
 
+
 def build_pronoun_context(question: str, memory: dict) -> str:
     """
     Build additional context when the user refers to
     people, pets, or vehicles using pronouns.
     """
-
     question = question.lower()
-
     if not any(pronoun in question.split() for pronoun in PRONOUNS):
         return ""
 
     context = []
-
     if memory.get("victim"):
         context.append(f"Victim: {memory['victim']}")
-
     if memory.get("vehicle"):
         context.append(f"Vehicle: {memory['vehicle']}")
-
     if memory.get("location"):
         context.append(f"Location: {memory['location']}")
-
     if memory.get("building"):
         context.append(f"Building: {memory['building']}")
-
     if memory.get("floor"):
         context.append(f"Floor: {memory['floor']}")
-
     if memory.get("area"):
         context.append(f"Area: {memory['area']}")
-
     if memory.get("injury"):
         context.append(f"Injury: {memory['injury']}")
-
     if memory.get("pets"):
         context.append(f"Pets: {', '.join(memory['pets'])}")
-
     if memory.get("people"):
         context.append(f"People: {', '.join(memory['people'])}")
 
@@ -776,150 +568,115 @@ def build_pronoun_context(question: str, memory: dict) -> str:
         + "\n".join(context)
     )
 
+
 def build_incident_summary(memory: dict) -> str:
     """
     Build a concise natural-language summary of the current incident.
     Gemini understands this much better than raw key-value pairs.
     """
-
     summary = []
 
-    # Disaster
     if memory.get("disaster"):
-        summary.append(
-            f"A {memory['disaster']} emergency has been detected."
-        )
-
-    # Location
+        summary.append(f"A {memory['disaster']} emergency has been detected.")
     if memory.get("location"):
-        summary.append(
-            f"The incident is occurring at a {memory['location']}."
-        )
-
-    # Floor
+        summary.append(f"The incident is occurring at a {memory['location']}.")
     if memory.get("floor"):
-        summary.append(
-            f"It is located on the {memory['floor']}."
-        )
-
-    # Area
+        summary.append(f"It is located on the {memory['floor']}.")
     if memory.get("area"):
-        summary.append(
-            f"The affected area is the {memory['area']}."
-        )
-
-    # Victim
+        summary.append(f"The affected area is the {memory['area']}.")
     if memory.get("victim"):
-        summary.append(
-            f"The primary victim is {memory['victim']}."
-        )
-
-    # People
+        summary.append(f"The primary victim is {memory['victim']}.")
     if memory.get("people"):
         people = ", ".join(sorted(set(memory["people"])))
-        summary.append(
-            f"Other people involved: {people}."
-        )
-
-    # Pets
+        summary.append(f"Other people involved: {people}.")
     if memory.get("pets"):
         pets = ", ".join(sorted(set(memory["pets"])))
-        summary.append(
-            f"Pets involved: {pets}."
-        )
-
-    # Injury
+        summary.append(f"Pets involved: {pets}.")
     if memory.get("injury"):
-        summary.append(
-            f"Reported injury: {memory['injury']}."
-        )
-
-    # Hazards
+        summary.append(f"Reported injury: {memory['injury']}.")
     if memory.get("hazards"):
         hazards = ", ".join(sorted(set(memory["hazards"])))
-        summary.append(
-            f"Current hazards include {hazards}."
-        )
-
-    # Weather
+        summary.append(f"Current hazards include {hazards}.")
     if memory.get("weather"):
-        summary.append(
-            f"Weather conditions: {memory['weather']}."
-        )
-
-    # Severity
+        summary.append(f"Weather conditions: {memory['weather']}.")
     if memory.get("severity"):
-        summary.append(
-            f"The incident severity is {memory['severity']}."
-        )
-
-    # Status
+        summary.append(f"The incident severity is {memory['severity']}.")
     if memory.get("status"):
-        summary.append(
-            f"The current incident status is {memory['status']}."
-        )
+        summary.append(f"The current incident status is {memory['status']}.")
 
     if not summary:
         return "No active incident has been identified."
 
     return "\n".join(f"• {line}" for line in summary)
 
-def update_incident_status(question: str):
-    """
-    Detect how the incident is evolving and update its status.
-    """
 
+def update_incident_status(question: str, session_id: str = None):
+    """Detect how the incident is evolving and update its status for the session."""
     q = question.lower()
-
-    current = get_state().get("status", "ACTIVE")
+    current = get_state(session_id).get("status", "ACTIVE")
 
     if any(k in q for k in RESOLVED_KEYWORDS):
-
         if current != "RESOLVED":
-            update_state(status="RESOLVED")
-            add_timeline_event("Incident marked as RESOLVED")
-
+            update_state(session_id=session_id, status="RESOLVED")
+            add_timeline_event("Incident marked as RESOLVED", session_id=session_id)
         return
 
     if any(k in q for k in CONTAINED_KEYWORDS):
-
         if current != "CONTAINED":
-            update_state(status="CONTAINED")
-            add_timeline_event("Incident is now CONTAINED")
-
+            update_state(session_id=session_id, status="CONTAINED")
+            add_timeline_event("Incident is now CONTAINED", session_id=session_id)
         return
 
     if any(k in q for k in STABLE_KEYWORDS):
-
         if current != "STABLE":
-            update_state(status="STABLE")
-            add_timeline_event("Incident is STABLE")
-
+            update_state(session_id=session_id, status="STABLE")
+            add_timeline_event("Incident is STABLE", session_id=session_id)
         return
 
     if any(k in q for k in ESCALATING_KEYWORDS):
-
         if current != "ESCALATING":
-            update_state(status="ESCALATING")
-            add_timeline_event("Incident is ESCALATING")
+            update_state(session_id=session_id, status="ESCALATING")
+            add_timeline_event("Incident is ESCALATING", session_id=session_id)
+
+
+
+
+
+
 
 # =====================================================
 # MAIN AI GENERATION FUNCTION
 # =====================================================
 
-def ask_ai(question: str, image_file=None):
+def ask_ai(
+    question: str = None,
+    image_file=None,
+    message: str = None,
+    image=None,
+    history=None,
+    latitude=None,
+    longitude=None,
+    session_id=None,
+    **kwargs
+):
     """
     Generate an AI response for disaster and emergency related questions,
-    incorporating smart conversation memory and context extraction.
-    """
-    print("\n========== ENTER ask_ai() ==========")
-    print("Question:", question)
+    incorporating session-isolated conversation memory and context extraction.
 
-    # -----------------------------
-    # Input Validation
-    # -----------------------------
-    print("A. Input validated")
-    if not question and image_file is None:
+    Supports both `question`/`message` and `image_file`/`image` parameter aliases.
+    """
+    sid = resolve_session_id(session_id)
+    user_query = (question or message or "").strip()
+    logger.info(
+        "AI received location for session %s: latitude=%s longitude=%s",
+        sid,
+        latitude,
+        longitude
+    )
+
+    img_file = image_file or image
+
+    if not user_query and img_file is None:
         return {
             "reply": "⚠️ Please enter a question or upload an image.",
             "incident_report": None,
@@ -927,368 +684,276 @@ def ask_ai(question: str, image_file=None):
             "vision_analysis": None,
         }
 
+    if not user_query and img_file is not None:
+        user_query = "Analyze the uploaded image and provide safety instructions."
 
-    # Handle image upload with empty question
-    if not question and image_file is not None:
-        question = "Analyze the uploaded image and provide safety instructions."
+    logger.info("ask_ai processing query for session %s: '%s' | image attached: %s", sid, user_query, img_file is not None)
 
-    question = question.strip()
-    print("=" * 60)
-    print("ENTERED ask_ai()")
-    print("QUESTION:", question)
-    print("=" * 60)
+    if _PROMPT_INJECTION_RE.search(user_query):
+        logger.warning("Potential prompt-injection pattern detected in session %s (safely sandboxed).", sid)
 
     # -----------------------------
-    # Vision Analysis Layer First
+    # Vision Analysis Layer
     # -----------------------------
-    print("B. Before Vision Analysis")
     vision_analysis = None
-    if image_file:
-        print("=" * 60)
-        print("🖼 IMAGE RECEIVED FOR VISION ANALYSIS FIRST")
-        print("Filename:", image_file.filename)
-        
-        # Call independent Vision Analysis module
-        vision_analysis = analyze_disaster_image(image_file)
-        
-        print("VISION ANALYSIS RESULT:")
-        print(vision_analysis)
-        print("=" * 60)
-        
-        # Update the conversation memory state with vision analysis findings
-        update_state(
-            disaster=vision_analysis.get("disaster"),
-            severity=vision_analysis.get("severity"),
-            hazards=vision_analysis.get("hazards"),
-            victim=vision_analysis.get("victims"),
-        )
-        # Map scene to location if not set yet
-        if vision_analysis.get("scene") and (not get_state().get("location") or get_state().get("location") == "Unknown"):
-            update_state(location=vision_analysis.get("scene"))
-            
-        add_timeline_event(f"Vision analysis completed. Disaster: {vision_analysis.get('disaster')} ({vision_analysis.get('severity')})")
-    print("C. Vision Analysis Complete")
+    if img_file:
+        try:
+            logger.info("Executing Vision Analysis on image: %s", getattr(img_file, "filename", "stream"))
+            vision_analysis = analyze_disaster_image(img_file)
+
+            # Only update session incident memory when validation & classification succeeded
+            is_valid_vision = bool(
+                vision_analysis
+                and vision_analysis.get("valid", True)
+                and str(vision_analysis.get("disaster", "Unknown")).strip().lower() != "unknown"
+            )
+            if is_valid_vision:
+                update_state(
+                    session_id=sid,
+                    disaster=vision_analysis.get("disaster"),
+                    severity=vision_analysis.get("severity"),
+                    hazards=vision_analysis.get("hazards"),
+                    victim=vision_analysis.get("victims"),
+                )
+                if vision_analysis.get("scene") and (
+                    not get_state(sid).get("location") or get_state(sid).get("location") == "Unknown"
+                ):
+                    update_state(session_id=sid, location=vision_analysis.get("scene"))
+
+                add_timeline_event(
+                    f"Vision analysis completed. Disaster: {vision_analysis.get('disaster')} ({vision_analysis.get('severity')})",
+                    session_id=sid,
+                )
+            else:
+                logger.info("Skipping session state update for invalid/unrecognized vision upload in session %s.", sid)
+        except Exception as err:
+            logger.error("Vision Analysis failed: %s", err, exc_info=True)
+
     # -----------------------------
     # Greeting Detection
     # -----------------------------
-    print("D. Before Greeting Check")
-    if question.lower() in GREETINGS:
-        print("STEP 2")
+    if user_query.lower() in GREETINGS:
         return {
             "reply": get_greeting_response(),
             "incident_report": None,
             "formatted_report": None,
             "vision_analysis": vision_analysis,
         }
-    print("E. Greeting Check Complete")
+
     # -----------------------------
-    # Incident Transition Check
+    # Incident Transition & Context
     # -----------------------------
-    handle_incident_transition(question)
-    print("STEP 3")
-    # -----------------------------
-    # Context Updates
-    # -----------------------------
-    print("F. Before Context Updates")
-    update_context(question)
-    print("STEP 4")
-    memory = get_state()
-    print("STEP 5")
+    handle_incident_transition(user_query, session_id=sid)
+    update_context(user_query, session_id=sid)
+
+    memory = get_state(sid)
     incident_report = generate_incident_report(memory)
-    print("STEP 6")
+    # Ensure coordinates are forwarded into incident report
+    if latitude is not None and longitude is not None:
+        incident_report["latitude"] = latitude
+        incident_report["longitude"] = longitude
     formatted_report = format_incident_report(incident_report)
-    print("STEP 7")
-    print("G. Context Updated")
+
+    # -------------------------------------------------
+    # Live AI Context
+    # -------------------------------------------------
+
+    live_context = None
+
+    if latitude is not None and longitude is not None:
+
+        try:
+
+            live_context = build_ai_context(
+                latitude,
+                longitude
+            )
+
+            logger.info(
+                "Live AI context generated successfully."
+            )
+
+        except Exception as err:
+
+            logger.exception(
+                "Failed to build live AI context."
+            )
+
+            live_context = None
+
     # -----------------------------
     # Incident Lifecycle
     # -----------------------------
-    print("H. Before Incident Lifecycle")
-    if is_information_request(question):
-
-        print("\nℹ️ Information request detected.")
-        print("Skipping incident lifecycle.\n")
-
+    if is_information_request(user_query):
+        logger.info("Information request detected — skipping incident lifecycle creation.")
     else:
+        try:
+            create_new, latest_incident = should_create_new_incident(memory, session_id=sid)
+            if create_new:
+                logger.info("Creating new AI incident in database for session %s.", sid)
+                new_inc_id = create_ai_incident(incident_report)
+                update_state(session_id=sid, incident_id=new_inc_id)
+            elif latest_incident:
+                logger.info("Updating existing Incident #%s", latest_incident.get("id"))
+                update_ai_incident(latest_incident["id"], incident_report)
+        except Exception as err:
+            logger.error("Incident lifecycle processing error: %s", err, exc_info=True)
 
-        create_new, latest_incident = should_create_new_incident(memory)
-
-        if create_new:
-            print("\n🆕 Creating NEW incident...\n")
-            create_ai_incident(incident_report)
-
-        else:
-            print(f"\n♻️ Updating Incident #{latest_incident['id']}...\n")
-            update_ai_incident(
-                latest_incident["id"],
-                incident_report
-            )
-    print("I. Incident Lifecycle Complete")
-    # -----------------------------
-    # Prompt Context
-    # -----------------------------
-    print("J. Before Prompt Context")
-    chat_history_str = format_conversation_history()
-
-    pronoun_context = build_pronoun_context(question, memory)
-
-    incident_summary = build_incident_summary(memory)
-
-    priority_context = build_priority_context(memory)
-
-    vision_context = ""
-    if vision_analysis:
-        vision_context = f"""
-### Vision Analysis Context
-The user uploaded an image. Here is the structured information extracted from the image:
-- Disaster Type: {vision_analysis.get('disaster', 'Unknown')}
-- Scene Environment: {vision_analysis.get('scene', 'Unknown')}
-- Severity Level: {vision_analysis.get('severity', 'LOW')}
-- Confidence Score: {vision_analysis.get('confidence', 0)}%
-- Detected Hazards: {', '.join(vision_analysis.get('hazards', []))}
-- Victims Status: {vision_analysis.get('victims', 'Unknown')}
-- Infrastructure/Environmental Damage: {vision_analysis.get('damage', 'Unknown')}
-- Recommended Actions: {', '.join(vision_analysis.get('actions', []))}
-"""
-
-    print("=" * 60)
-    print("QUESTION RECEIVED:")
-    print(question)
-    print("CURRENT MEMORY STATE:")
-    print(memory)
-    print("=" * 60)
-
-    print("\n" + "=" * 60)
-    print(formatted_report)
-    print("=" * 60 + "\n")
-    print("O. Prompt Built")
     # -----------------------------
     # Prompt Construction
     # -----------------------------
-    print("P. Before Prompt Construction")
-    prompt = f"""
-You are **ResQ AI**, an expert Disaster Management and Emergency Response Assistant.
+    chat_history_str = format_conversation_history(session_id=sid)
+    pronoun_context = build_pronoun_context(user_query, memory)
+    incident_summary = build_incident_summary(memory)
+    priority_context = build_priority_context(memory)
+    live_context_prompt = build_live_context_prompt(live_context)
 
-Your mission is to provide accurate, reliable, and easy-to-understand emergency guidance that helps people stay safe during disasters.
+    vision_context = ""
+    if vision_analysis and vision_analysis.get("valid", str(vision_analysis.get("disaster", "Unknown")).lower() != "unknown"):
+        vision_context = f"""
+        ### Vision Analysis Context (Advisory Estimate)
+        The user uploaded an image. Here is the structured information extracted from the image:
+        - Disaster Type: {vision_analysis.get('disaster', 'Unknown')}
+        - Scene Environment: {vision_analysis.get('scene', 'Unknown')}
+        - Apparent Severity (Uncertain): {vision_analysis.get('severity', 'LOW')}
+        - Visual Confidence Estimate: {vision_analysis.get('confidence', 0)}%
+        - Detected Hazards: {', '.join(vision_analysis.get('hazards', []))}
+        - Victims Status: {vision_analysis.get('victims', 'Unknown')}
+        - Visible Damage: {vision_analysis.get('damage', 'Unknown')}
+        - Recommended Actions: {', '.join(vision_analysis.get('actions', []))}
+        """
 
-You specialize in:
-- 🌍 Earthquakes
-- 🌊 Floods
-- 🔥 Fires
-- 🌪️ Cyclones & Tornadoes
-- ⛰️ Landslides
-- 🌡️ Heatwaves
-- ❄️ Cold Waves
-- ⚡ Lightning
-- 🩹 First Aid
-- 🚑 Medical Emergencies
-- 🛡️ Emergency Preparedness
-- 📦 Survival Kits
-- 🚨 Evacuation Procedures
+    conversation_prompt = build_conversation_prompt(
+        chat_history_str,
+        pronoun_context,
+        incident_summary,
+        priority_context,
+    )
 
-## Response Rules
+    vision_prompt = build_vision_prompt(
+        vision_context
+    )
 
-1. Always prioritize human safety.
-2. Stay calm, reassuring, and professional.
-3. Use Markdown formatting.
-4. Keep answers between **100 and 180 words** unless the user requests more detail.
-5. Use headings and bullet points.
-6. Use appropriate emojis:
-   - 🚨 Emergency
-   - ⚠️ Warning
-   - ✅ Do
-   - ❌ Don't
-   - 🩹 First Aid
-   - 📞 Emergency
-7. Highlight important warnings using **bold**.
-8. Give only practical, actionable advice.
-9. Never provide dangerous instructions.
-10. If information is uncertain, clearly state that.
-11. Keep the context in mind. If the user uses words like "him", "her", or "it", refer to the Victim or Vehicle in the Context block.
-12. Always prioritize the Incident Summary over individual memory fields if there is any inconsistency. Use the raw memory only for additional details.
-13. Adapt your advice based on the incident status:
-- ACTIVE: Give immediate response guidance.
-- ESCALATING: Prioritize evacuation and emergency services.
-- STABLE: Focus on monitoring and safety checks.
-- CONTAINED: Advise caution, damage assessment, and avoid unnecessary risks.
-- RESOLVED: Provide recovery, health, and prevention guidance instead of emergency actions.
-14. Always use the Highest Priority Context first when deciding what advice to give. Use the Incident Summary and raw memory only to provide additional detail and context.
+    prompt = build_final_prompt(
+        build_system_prompt(),
+        live_context_prompt,
+        conversation_prompt,
+        vision_prompt,
+        build_task_prompt(user_query),
+    )
 
-## Response Format
-
-## 🚨 Emergency
-
-Brief explanation.
-
-### ✅ What To Do
-- Action 1
-- Action 2
-- Action 3
-
-### ❌ What NOT To Do
-- Avoid...
-- Don't...
-
-### 🩹 First Aid
-Include only if applicable.
-
-### 📞 Emergency Contacts
-
-If the user's country is known, provide that country's emergency numbers.
-
-Otherwise use:
-
-- 🚑 Ambulance: 108
-- 🚒 Fire: 101
-- 👮 Police: 100
-- ☎️ Emergency: 112
-
-### ⚠️ Safety Reminder
-
-End with one short safety reminder.
-
-## Special Rules
-
-If the user describes:
-- severe bleeding
-- unconscious person
-- heart attack
-- stroke
-- not breathing
-- electric shock
-- major burns
-
-Start with:
-
-🚨 **THIS IS A MEDICAL EMERGENCY. CALL EMERGENCY SERVICES IMMEDIATELY.**
-
-Then provide first-aid guidance.
-
-If the question is unrelated to disaster management, politely respond:
-
-"I'm ResQ AI. I specialize in disaster management, emergency response, first aid, weather safety, and emergency preparedness."
-
-Then briefly redirect the user toward safety topics.
-
----
-
-### Recent Conversation History
-
-{chat_history_str}
-
-{pronoun_context}
-
----
-
-### Current Incident Summary
-
-{incident_summary}
-
-### Highest Priority Context
-
-{priority_context}
-
-{vision_context}
-
----
-
-### Current Situational Context (From Memory)
-Disaster: {memory.get("disaster", "None")}
-Location: {memory.get("location", "None")}
-Floor: {memory.get("floor", "None")}
-Area: {memory.get("area", "None")}
-Vehicle: {memory.get("vehicle", "None")}
-Weather: {memory.get("weather")}
-Victim: {memory.get("victim", "None")}
-People: {memory.get("people")}
-Injury: {memory.get("injury", "None")}
-Hazards: {", ".join(memory.get("hazards", [])) if memory.get("hazards") else "None"}
-Severity: {memory.get("severity")}
-Status: {memory.get("status")}
-Timeline: {memory.get("timeline")}
-Pets: {memory.get("pets")}
-
-### Current User Question:
-{question}
-"""
-    print("Q. Prompt Construciton complete")
-    # =========================================================
-    # STEP 8 – Chatbot Gemini Call
-    # Full diagnostic logging added for Sprint 3 debugging
-    # =========================================================
-    print("R. Before Chatbot Gemini Call")
-    print("STEP 8")
-    print("=" * 60)
-    print("[DIAG] Entering Gemini chatbot call")
-    print(f"[DIAG] Prompt length         : {len(prompt)} characters")
-    print(f"[DIAG] Vision context length  : {len(vision_context)} characters")
-    print(f"[DIAG] Vision analysis present: {vision_analysis is not None}")
-    print(f"[DIAG] Model                  : gemini-2.5-flash")
-    print(f"[DIAG] GENERATION_CONFIG      : {GENERATION_CONFIG}")
-    print(f"[DIAG] Prompt first 300 chars :\n{prompt[:300]}")
-    print(f"[DIAG] Prompt last  300 chars :\n{prompt[-300:]}")
-    print("=" * 60)
-
-    try:
-        print("[DIAG] >>> Calling client.models.generate_content() ...")
-        call_start = datetime.now()
-
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-            config=GENERATION_CONFIG,
+    # -----------------------------
+    # Gemini API Execution
+    # -----------------------------
+    if not client:
+        logger.error("Gemini API client unavailable (missing or invalid GEMINI_API_KEY).")
+        fallback_guidance = build_structured_guidance(
+            memory=memory,
+            user_query=user_query,
+            vision_analysis=vision_analysis,
+            is_fallback=True,
         )
-        print("\n" + "=" * 60)
-        print("FULL GEMINI RESPONSE")
-        print("=" * 60)
-
-        print("Response Text:")
-        print(repr(response.text))
-
-        print("\nLength:")
-        print(len(response.text))
-
-        if hasattr(response, "candidates"):
-            for i, candidate in enumerate(response.candidates):
-                print(f"\nCandidate {i} Finish Reason:")
-                print(candidate.finish_reason)
-            print("=" * 60)
-
-        else:
-            print("[DIAG] No candidates in response.")
-
-        if hasattr(response, "text") and response.text:
-            print("[DIAG] response.text length   :", len(response.text))
-            print("AI RESPONSE GENERATED SUCCESSFULLY")
-
-            conversation_history.append(("User", question))
-            conversation_history.append(("Assistant", response.text))
-
-            return {
-                "reply": response.text,
-                "incident_report": incident_report,
-                "formatted_report": formatted_report,
-                "vision_analysis": vision_analysis,
-            }
-        print("T. Response Generated Successfully")
-        # Response came back but text is empty/None
-        print("[DIAG] WARNING: response.text is empty or None.")
-        if hasattr(response, 'prompt_feedback'):
-            print(f"[DIAG] prompt_feedback: {response.prompt_feedback}")
-
         return {
-            "reply": "⚠️ Sorry, I couldn't generate a response.",
+            "reply": _format_offline_fallback_reply(
+                "AI service is offline because GEMINI_API_KEY is not configured. Showing verified offline emergency guidance below.",
+                fallback_guidance,
+            ),
+            "error_category": "missing_credentials",
+            "is_fallback": True,
+            "structured_guidance": fallback_guidance,
             "incident_report": incident_report,
             "formatted_report": formatted_report,
             "vision_analysis": vision_analysis,
         }
 
-    except Exception:
-        print("\n" + "=" * 80)
-        print("FULL AI ERROR")
-        print("=" * 80)
-        print("\n========== FULL TRACEBACK ==========")
-        traceback.print_exc()
-        print("====================================\n")
-        print("=" * 80 + "\n")
-        print("U. Exception Caught")
-    raise
+    models_to_try = _get_gemini_models()
+
+    last_err = None
+    response = None
+
+    for model_name in models_to_try:
+        for attempt in range(2):
+            try:
+                logger.info("Executing Gemini model '%s' (attempt %d)...", model_name, attempt + 1)
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=GENERATION_CONFIG,
+                )
+                if hasattr(res, "text") and res.text:
+                    response = res
+                    break
+            except Exception as err:
+                logger.warning("Gemini model '%s' attempt %d failed: %s", model_name, attempt + 1, err)
+                last_err = err
+                if attempt == 0 and _is_transient_gemini_error(err):
+                    time.sleep(0.5)
+                    continue
+                break
+        if response is not None:
+            break
+
+    if response and hasattr(response, "text") and response.text:
+        reply_text = response.text
+        append_history("User", user_query, session_id=sid)
+        append_history("Assistant", reply_text, session_id=sid)
+        logger.info("AI response generated successfully (Length: %d characters)", len(reply_text))
+        structured = build_structured_guidance(
+            memory=memory,
+            user_query=user_query,
+            summary_text=reply_text.splitlines()[0][:240] if reply_text else None,
+            vision_analysis=vision_analysis,
+            is_fallback=False,
+        )
+        return {
+            "reply": reply_text,
+            "is_fallback": False,
+            "structured_guidance": structured,
+            "incident_report": incident_report,
+            "formatted_report": formatted_report,
+            "vision_analysis": vision_analysis,
+        }
+
+    err_str = str(last_err) if last_err else "unknown error"
+    err_lower = err_str.lower()
+    logger.error("Gemini API Error across models: %s", last_err, exc_info=True)
+
+    if "401" in err_str or "403" in err_str or "api_key_invalid" in err_lower or "permission" in err_lower or "unauthenticated" in err_lower:
+        error_category = "authentication"
+        notice_msg = (
+            "Gemini API authentication failed. Please verify GEMINI_API_KEY configuration. "
+            "Showing verified offline emergency guidance below."
+        )
+    elif "429" in err_str or "quota" in err_lower or "resourceexhausted" in err_lower:
+        error_category = "quota"
+        notice_msg = (
+            "Gemini API quota temporarily exceeded. Please wait briefly before retrying. "
+            "Showing verified offline emergency guidance below."
+        )
+    elif isinstance(last_err, TimeoutError) or "timeout" in err_lower or "timed out" in err_lower or "deadline" in err_lower:
+        error_category = "timeout"
+        notice_msg = (
+            "Gemini AI request timed out. Your conversation context is preserved — please retry. "
+            "Showing verified offline emergency guidance below."
+        )
+    else:
+        error_category = "network_or_api"
+        notice_msg = (
+            "AI service is temporarily unreachable. Showing verified offline emergency guidance below."
+        )
+
+    fallback_guidance = build_structured_guidance(
+        memory=memory,
+        user_query=user_query,
+        vision_analysis=vision_analysis,
+        is_fallback=True,
+    )
+    return {
+        "reply": _format_offline_fallback_reply(notice_msg, fallback_guidance),
+        "error_category": error_category,
+        "is_fallback": True,
+        "structured_guidance": fallback_guidance,
+        "incident_report": incident_report,
+        "formatted_report": formatted_report,
+        "vision_analysis": vision_analysis,
+    }

@@ -17,6 +17,7 @@ parts/
 sdist/
 var/
 wheels/
+docs/
 share/python-wheels/
 *.egg-info/
 .installed.cfg
@@ -57,6 +58,7 @@ logs/
 *.sqlite3
 database.db
 resq.db
+database/backups/
 
 # ========================================
 # Machine Learning
@@ -97,6 +99,8 @@ desktop.ini
 *.tmp
 *.temp
 *.bak
+*.swp
+*.swo
 
 # ========================================
 # Testing
@@ -104,6 +108,8 @@ desktop.ini
 .pytest_cache/
 .coverage
 htmlcov/
+playwright-report/
+test-results/
 
 # ========================================
 # Cache
@@ -137,6 +143,8 @@ build/
 # Uploaded Files (Optional)
 # ========================================
 uploads/
+static/uploads/*
+!static/uploads/.gitkeep
 temp/
 
 # ========================================

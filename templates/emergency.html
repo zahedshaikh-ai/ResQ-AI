@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block content %}
+<nav class="glass-navbar" aria-label="Main Navigation">
+    <a href="/" class="logo">ResQ AI <span class="resq-status critical-pill" style="font-size:10px;padding:2px 8px;">EMERGENCY 112</span></a>
+    <ul class="glass-nav-links">
+        <li><a href="/">Home</a></li>
+        <li><a href="/dashboard">Command Center</a></li>
+        <li><a href="/emergency" class="active">Emergency Contacts</a></li>
+        <li><a href="/safety">Safety Guidelines</a></li>
+        <li><a href="/about">About</a></li>
+    </ul>
+</nav>
+
+<main id="main-content" class="info-page-container">
+    <section class="emergency-hero-banner glass-surface" role="alert">
+        <div>
+            <p class="eyebrow" style="color:#FCA5A5;font-size:12px;margin-bottom:6px;">IMMEDIATE LIFE-THREATENING EMERGENCY (INDIA)</p>
+            <h1>Call <a href="tel:112" class="emergency-dial-number">112</a> Now</h1>
+            <p style="color:var(--text-secondary);max-width:680px;margin-top:8px;">
+                {{ directory.disclaimer }}
+            </p>
+        </div>
+        <a href="tel:112" class="btn-danger-submit" style="text-decoration:none;white-space:nowrap;">📞 Dial 112</a>
+    </section>
+
+    <section class="info-section">
+        <h2>Verified National Helplines ({{ directory.region }})</h2>
+        <p class="info-muted">{{ directory.note }}</p>
+        <div class="info-card-grid">
+            {% for contact in directory.contacts %}
+            <article class="glass-surface info-card {% if contact.priority == 'PRIMARY' %}info-card-urgent{% endif %}">
+                <div class="info-card-top">
+                    <span class="inc-status-pill">{{ contact.category }}</span>
+                    <a href="tel:{{ contact.number }}" class="contact-number-badge">{{ contact.number }}</a>
+                </div>
+                <h3>{{ contact.service }}</h3>
+                <p>{{ contact.description }}</p>
+                <small class="info-source">Source: {{ contact.source }}</small>
+            </article>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="info-section glass-surface" style="padding:20px;">
+        <h2>Offline Accessibility Notice</h2>
+        <p style="color:var(--text-secondary);">
+            This directory is bundled locally with ResQ AI and remains accessible even when Google Gemini AI or external weather APIs are unavailable.
+            For disaster-specific safety checklists and conservative first aid, visit <a href="/safety" class="ov-inline-link">Safety Guidelines →</a>.
+        </p>
+    </section>
+</main>
+{% endblock %}

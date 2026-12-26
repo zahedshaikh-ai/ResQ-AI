@@ -1,44 +1,43 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-
     <meta charset="UTF-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="ResQ AI — Disaster monitoring, live hazard mapping, emergency shelter tracking, verified emergency contacts, and AI-assisted preparedness guidance.">
+    <meta name="theme-color" content="#0F172A">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>{% block title %}ResQ AI — Command Center{% endblock %}</title>
 
-    <title>ResQ AI</title>
-
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-
+    <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
-
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet">
 
     <!-- Leaflet CSS -->
-    <link rel="stylesheet"
-          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 
+    <!-- Application CSS -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
-
 <body>
+    <a href="#main-content" class="skip-link">Skip to main content</a>
 
-    <!-- Page Content -->
-    {% block content %}
-    {% endblock %}
+    <!-- Ambient Glows -->
+    <div class="ambient-glows" aria-hidden="true">
+        <div class="ambient-glow-bottom"></div>
+    </div>
 
-    <!-- Leaflet JS -->
+    <!-- Dynamic Content -->
+    {% block content %}{% endblock %}
+
+    <!-- Global Libraries -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 
-    <!-- Global JS -->
+    <!-- Global Initialization -->
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 
-    <!-- Page Specific JS -->
-    {% block scripts %}
-    {% endblock %}
-
+    <!-- Page Specific Scripts -->
+    {% block scripts %}{% endblock %}
 </body>
-
 </html>

@@ -1,71 +1,198 @@
 """
+incident_report.py
+------------------
 Incident Report Generator
+
+Creates a structured incident report from the
+current conversation memory. The generated report
+can be stored in the database, used for analytics,
+or provided to the AI for further reasoning.
 """
 
-from datetime import datetime
+import logging
 import uuid
+from datetime import datetime
+from typing import Any, Dict
+
+# ------------------------------------------------------------------
+# Logging
+# ------------------------------------------------------------------
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
-def generate_incident_report(memory):
+# ------------------------------------------------------------------
+# Helper Functions
+# ------------------------------------------------------------------
+
+def _value(memory: Dict[str, Any], key: str, default: Any):
     """
-    Generate a professional incident report
-    from the current conversation memory.
+    Safely retrieve a value from conversation memory.
+
+    Args:
+        memory: Conversation memory.
+        key: Dictionary key.
+        default: Default value if key is missing or empty.
+
+    Returns:
+        Stored value or default.
     """
 
-    incident_id = (
+    value = memory.get(key)
+
+    if value in (None, "", []):
+        return default
+
+    return value
+
+
+def _generate_incident_id() -> str:
+    """
+    Generate a unique ResQ AI incident ID.
+
+    Example:
+        RESQ-20260723-7F92AB
+    """
+
+    return (
         f"RESQ-"
-        f"{datetime.now().strftime('%Y%m%d')}-"
+        f"{datetime.now():%Y%m%d}-"
         f"{uuid.uuid4().hex[:6].upper()}"
     )
 
+
+# ------------------------------------------------------------------
+# Report Generator
+# ------------------------------------------------------------------
+
+def generate_incident_report(memory: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Generate a complete incident report.
+
+    Args:
+        memory: Current conversation memory.
+
+    Returns:
+        dict: Structured incident report.
+    """
+
     report = {
+        "incident_id": _generate_incident_id(),
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
 
-        "incident_id": incident_id,
+        # ----------------------------------------------------------
+        # Incident Information
+        # ----------------------------------------------------------
 
-        "timestamp":
-            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "incident_type": _value(
+            memory,
+            "disaster",
+            "Unknown",
+        ),
 
-        "incident_type":
-            memory.get("disaster") or "Unknown",
+        "severity": _value(
+            memory,
+            "severity",
+            "LOW",
+        ),
 
-        "severity":
-            memory.get("severity") or "LOW",
+        "status": _value(
+            memory,
+            "status",
+            "ACTIVE",
+        ),
 
-        "status":
-            memory.get("status") or "ACTIVE",
+        # ----------------------------------------------------------
+        # Location
+        # ----------------------------------------------------------
 
-        "location":
-            memory.get("location") or "Unknown",
+        "location": _value(
+            memory,
+            "location",
+            "Unknown",
+        ),
 
-        "building":
-            memory.get("building") or "Unknown",
+        "building": _value(
+            memory,
+            "building",
+            "Unknown",
+        ),
 
-        "floor":
-            memory.get("floor") or "Unknown",
+        "floor": _value(
+            memory,
+            "floor",
+            "Unknown",
+        ),
 
-        "area":
-            memory.get("area") or "Unknown",
+        "area": _value(
+            memory,
+            "area",
+            "Unknown",
+        ),
 
-        "weather":
-            memory.get("weather") or "Unknown",
+        # ----------------------------------------------------------
+        # Environment
+        # ----------------------------------------------------------
 
-        "victim":
-            memory.get("victim") or "Unknown",
+        "weather": _value(
+            memory,
+            "weather",
+            "Unknown",
+        ),
 
-        "injury":
-            memory.get("injury") or "None",
+        # ----------------------------------------------------------
+        # Victims
+        # ----------------------------------------------------------
 
-        "people":
-            memory.get("people", []),
+        "victim": _value(
+            memory,
+            "victim",
+            "Unknown",
+        ),
 
-        "pets":
-            memory.get("pets", []),
+        "injury": _value(
+            memory,
+            "injury",
+            "None",
+        ),
 
-        "hazards":
-            memory.get("hazards", []),
+        "people": _value(
+            memory,
+            "people",
+            [],
+        ),
 
-        "timeline":
-            memory.get("timeline", [])
+        "pets": _value(
+            memory,
+            "pets",
+            [],
+        ),
+
+        # ----------------------------------------------------------
+        # Hazards
+        # ----------------------------------------------------------
+
+        "hazards": _value(
+            memory,
+            "hazards",
+            [],
+        ),
+
+        # ----------------------------------------------------------
+        # Timeline
+        # ----------------------------------------------------------
+
+        "timeline": _value(
+            memory,
+            "timeline",
+            [],
+        ),
     }
+
+    logger.info(
+        "Incident report generated successfully (%s).",
+        report["incident_id"],
+    )
 
     return report

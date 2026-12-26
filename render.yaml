@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: resq-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt && python -m ml.train_model
+    startCommand: python -m database.init_db && gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 60
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_TIMEOUT_MS
+        value: "25000"
+      - key: WEATHER_PROVIDER
+        value: auto
+      - key: OPENWEATHER_API_KEY
+        sync: false
+      - key: DISASTER_FEEDS_ENABLED
+        value: "true"
+      # Set your Supabase PostgreSQL Session Pooler URL (include ?sslmode=require) in Render Dashboard
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_PATH
+        value: database/resq.db

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="auth-container">
+    <div class="auth-card glass-panel">
+        <div class="auth-header">
+            <div class="auth-brand">
+                <span class="brand-mark">◆</span>
+                <h2>ResQ AI</h2>
+            </div>
+            <p class="auth-subtitle">Public & Operative Account Registration</p>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="auth-flashes">
+                    {% for category, message in messages %}
+                        <div class="flash-alert flash-{{ category }}">{{ message }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <form method="POST" action="{{ url_for('auth.register_view') }}" class="auth-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+                <label for="username">Username / Call-Sign</label>
+                <div class="input-wrapper">
+                    <span class="input-icon">👤</span>
+                    <input type="text" id="username" name="username" placeholder="e.g. responder_01" required autofocus autocomplete="username">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="email">Email Address</label>
+                <div class="input-wrapper">
+                    <span class="input-icon">✉</span>
+                    <input type="email" id="email" name="email" placeholder="name@agency.org" required autocomplete="email">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="password">Security Password (min. 6 characters)</label>
+                <div class="input-wrapper">
+                    <span class="input-icon">🔒</span>
+                    <input type="password" id="password" name="password" placeholder="••••••••" required minlength="6" autocomplete="new-password">
+                </div>
+            </div>
+
+            <p style="font-size: 11px; color: var(--text-muted); margin-bottom: 14px;">
+                New accounts default to <strong>PUBLIC_USER</strong> clearance. Elevated Responder/Dispatcher privileges are granted by a Command Administrator.
+            </p>
+
+            <button type="submit" class="auth-btn">
+                <span>CREATE ACCOUNT</span> →
+            </button>
+        </form>
+
+        <div class="auth-footer">
+            <p>Already cleared? <a href="{{ url_for('auth.login_view') }}">Log in to Command</a></p>
+            <p><a href="{{ url_for('home.dashboard') }}">Proceed as Guest (Public Mode)</a></p>
+        </div>
+    </div>
+</div>
+{% endblock %}

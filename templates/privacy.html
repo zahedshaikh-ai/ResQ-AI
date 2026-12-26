@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block content %}
+<nav class="glass-navbar" aria-label="Main Navigation">
+    <a href="/" class="logo">ResQ AI</a>
+    <ul class="glass-nav-links">
+        <li><a href="/">Home</a></li>
+        <li><a href="/dashboard">Command Center</a></li>
+        <li><a href="/emergency">Emergency Contacts</a></li>
+        <li><a href="/safety">Safety Guidelines</a></li>
+        <li><a href="/about">About</a></li>
+        <li><a href="/privacy" class="active">Privacy</a></li>
+    </ul>
+</nav>
+
+<main id="main-content" class="info-page-container">
+    <header class="info-page-header">
+        <div>
+            <p class="eyebrow" style="color:var(--brand);font-size:12px;">PRIVACY &amp; DATA HANDLING</p>
+            <h1>Privacy Policy</h1>
+            <p class="info-muted">Minimal data collection, transparent processing, and security-first handling.</p>
+        </div>
+    </header>
+
+    <div class="info-card-grid">
+        <section class="glass-surface info-card">
+            <h3>1. Location Data</h3>
+            <p>Precise browser geolocation is requested only for showing nearby open shelters, weather, and map centering. You may deny permission and search manually or click the map instead. Coordinates are only attached to an incident report when you explicitly submit one.</p>
+        </section>
+
+        <section class="glass-surface info-card">
+            <h3>2. Uploaded Images</h3>
+            <p>Images uploaded for Vision AI analysis are validated (JPEG/PNG/WEBP, max 10 MB, max 4096×4096px) and stripped of EXIF/GPS metadata strictly in memory. ResQ AI does not permanently write uploaded user photos to disk or use them to identify private individuals.</p>
+        </section>
+
+        <section class="glass-surface info-card">
+            <h3>3. AI Chat Sessions</h3>
+            <p>Chat history is scoped to an isolated random session ID stored in SQLite so conversations do not bleed between users. You can clear your session state at any time using the Clear button in the AI Assistant panel.</p>
+        </section>
+
+        <section class="glass-surface info-card">
+            <h3>4. Accounts &amp; Cookies</h3>
+            <p>Registered accounts store only username, email, role, and a salted password hash (never plaintext). Session cookies use <code>HttpOnly</code>, <code>SameSite=Lax</code>, and CSRF token protection. Please avoid submitting private residential addresses or sensitive personal details in public incident descriptions.</p>
+        </section>
+    </div>
+</main>
+{% endblock %}

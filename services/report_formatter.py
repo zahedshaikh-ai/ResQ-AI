@@ -1,116 +1,183 @@
 """
+report_formatter.py
+-------------------
 Incident Report Formatter
+
+Formats a structured incident report into a
+human-readable report for responders, operators,
+or AI-generated summaries.
 """
 
+import logging
+from typing import Any, Dict, List
 
-def format_incident_report(report: dict) -> str:
+# ------------------------------------------------------------------
+# Logging
+# ------------------------------------------------------------------
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# ------------------------------------------------------------------
+# Icons
+# ------------------------------------------------------------------
+
+SEVERITY_ICONS = {
+    "LOW": "🟢",
+    "MEDIUM": "🟡",
+    "HIGH": "🟠",
+    "CRITICAL": "🔴",
+}
+
+STATUS_ICONS = {
+    "ACTIVE": "🟢",
+    "ESCALATING": "🔴",
+    "STABLE": "🟡",
+    "CONTAINED": "🟠",
+    "RESOLVED": "✅",
+    "CLOSED": "📦",
+}
+
+DISASTER_ICONS = {
+    "fire": "🔥",
+    "flood": "🌊",
+    "earthquake": "🌍",
+    "cyclone": "🌪️",
+    "landslide": "⛰️",
+    "heatwave": "🌡️",
+    "lightning": "⚡",
+    "first aid": "🩺",
+}
+
+
+# ------------------------------------------------------------------
+# Helper Functions
+# ------------------------------------------------------------------
+
+def _icon(mapping: Dict[str, str], key: str, default: str = "⚪") -> str:
     """
-    Convert an incident report dictionary into
-    a clean human-readable report.
+    Safely return an icon from a mapping.
+    """
+    return mapping.get(str(key), default)
+
+
+def _bullet_list(items: List[Any], empty_message: str) -> str:
+    """
+    Convert a list into bullet points.
+    """
+    if not items:
+        return empty_message
+
+    return "\n".join(
+        f"• {str(item).title()}"
+        for item in items
+    )
+
+
+def _value(report: Dict[str, Any], key: str, default: str = "Unknown") -> str:
+    """
+    Safely retrieve a report value.
+    """
+    value = report.get(key)
+
+    if value in (None, "", []):
+        return default
+
+    return str(value)
+
+
+# ------------------------------------------------------------------
+# Report Formatter
+# ------------------------------------------------------------------
+
+def format_incident_report(report: Dict[str, Any]) -> str:
+    """
+    Format an incident report into a readable document.
+
+    Args:
+        report: Structured incident report.
+
+    Returns:
+        str: Formatted report.
     """
 
-    severity_icons = {
-        "LOW": "🟢",
-        "MEDIUM": "🟡",
-        "HIGH": "🟠",
-        "CRITICAL": "🔴"
-    }
-
-    status_icons = {
-        "ACTIVE": "🟢",
-        "ESCALATING": "🔴",
-        "STABLE": "🟡",
-        "CONTAINED": "🟠",
-        "RESOLVED": "✅"
-    }
-
-    disaster_icons = {
-        "fire": "🔥",
-        "flood": "🌊",
-        "earthquake": "🌍",
-        "cyclone": "🌪",
-        "landslide": "⛰️"
-    }
-
-    disaster = report.get("incident_type", "Unknown")
-
-    disaster_icon = disaster_icons.get(
-        disaster.lower(),
-        "🚨"
-    )
-
-    severity = report.get("severity", "LOW")
-
-    severity_icon = severity_icons.get(
-        severity,
-        "⚪"
-    )
-
-    status = report.get("status", "ACTIVE")
-
-    status_icon = status_icons.get(
-        status,
-        "⚪"
-    )
-
-    hazards = report.get("hazards", [])
-
-    if hazards:
-        hazards_text = "\n".join(
-            f"• {h.title()}"
-            for h in hazards
-        )
-    else:
-        hazards_text = "None"
-
-    timeline = report.get("timeline", [])
-
-    if timeline:
-        timeline_text = "\n".join(
-            f"• {item}"
-            for item in timeline
-        )
-    else:
-        timeline_text = "No events recorded."
+    disaster = _value(report, "incident_type")
+    severity = _value(report, "severity", "LOW")
+    status = _value(report, "status", "ACTIVE")
 
     formatted = f"""
-📄 INCIDENT REPORT
+══════════════════════════════════════════════
+📄 RESQ AI INCIDENT REPORT
+══════════════════════════════════════════════
 
-Incident ID
-{report['incident_id']}
+🆔 Incident ID
+{_value(report, "incident_id")}
 
-Timestamp
-{report['timestamp']}
+🕒 Timestamp
+{_value(report, "timestamp")}
 
-Incident Type
-{disaster_icon} {disaster.title()}
+🚨 Incident Type
+{_icon(DISASTER_ICONS, disaster.lower(), "🚨")} {disaster.title()}
 
-Severity
-{severity_icon} {severity}
+📊 Severity
+{_icon(SEVERITY_ICONS, severity)} {severity}
 
-Status
-{status_icon} {status}
+📌 Status
+{_icon(STATUS_ICONS, status)} {status}
 
-Location
-🏠 {report.get("location")}
+📍 Location
+{_value(report, "location")}
 
-Floor
-{report.get("floor")}
+🏢 Building
+{_value(report, "building")}
 
-Area
-{report.get("area")}
+🏢 Floor
+{_value(report, "floor")}
 
-Victim
-{report.get("victim")}
+🚪 Area
+{_value(report, "area")}
 
-Weather
-{report.get("weather")}
+👤 Victim
+{_value(report, "victim")}
 
-Hazards
-{hazards_text}
+🩹 Injury
+{_value(report, "injury", "None")}
 
-Timeline
-{timeline_text}
-"""
+🌦️ Weather
+{_value(report, "weather")}
 
-    return formatted.strip()
+⚠️ Hazards
+{_bullet_list(
+    report.get("hazards", []),
+    "None reported."
+)}
+
+👥 People
+{_bullet_list(
+    report.get("people", []),
+    "None."
+)}
+
+🐾 Pets
+{_bullet_list(
+    report.get("pets", []),
+    "None."
+)}
+
+📜 Timeline
+{_bullet_list(
+    report.get("timeline", []),
+    "No events recorded."
+)}
+
+══════════════════════════════════════════════
+Generated by ResQ AI
+══════════════════════════════════════════════
+""".strip()
+
+    logger.info(
+        "Formatted incident report (%s).",
+        report.get("incident_id", "Unknown"),
+    )
+
+    return formatted

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="auth-container">
+    <div class="auth-card glass-panel" style="text-align: center;">
+        <div class="auth-header">
+            <span class="brand-mark" style="font-size: 48px; color: #EF4444;">⚠</span>
+            <h2 style="font-size: 36px; margin: 10px 0;">404</h2>
+            <p class="auth-subtitle">SECTOR NOT FOUND</p>
+        </div>
+
+        <p style="color: var(--text-secondary); font-size: 14px; margin-bottom: 24px;">
+            The tactical route or coordinate you requested does not exist in the ResQ AI command grid.
+        </p>
+
+        <a href="{{ url_for('home.dashboard') }}" class="auth-btn" style="text-decoration: none;">
+            <span>RETURN TO COMMAND CENTER</span> →
+        </a>
+    </div>
+</div>
+{% endblock %}

@@ -1,84 +1,137 @@
 {% extends "base.html" %}
 
+{% block title %}ResQ AI — Disaster Monitoring &amp; Emergency Assistance{% endblock %}
+
 {% block content %}
-
-<nav class="navbar">
+<nav class="glass-navbar" aria-label="Main Navigation">
     <div class="logo">
-        ResQ AI
+        ResQ AI <span id="nav-online-badge" class="resq-status safe" style="font-size: 10px; padding: 2px 6px;">● LIVE SYSTEM</span>
     </div>
-
-    <ul class="nav-links">
-        <li><a href="#">Home</a></li>
+    <ul class="glass-nav-links">
+        <li><a href="/" class="active">Home</a></li>
         <li><a href="#features">Features</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
+        <li><a href="/dashboard">Command Center</a></li>
+        <li><a href="/emergency">Emergency 112</a></li>
+        <li><a href="/safety">Safety</a></li>
+        <li><a href="/about">About</a></li>
+        {% if session.get('user_id') %}
+        <li><a href="{{ url_for('auth.logout_view') }}">Logout</a></li>
+        {% else %}
+        <li><a href="{{ url_for('auth.login_view') }}">Login</a></li>
+        {% endif %}
     </ul>
 </nav>
 
-<section class="hero">
-
+<main id="main-content">
+<div class="hero glass-hero" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 40px; padding: 56px 8%; align-items: center; min-height: 72vh;">
     <div class="hero-content">
-
-        <h1>
-            AI Powered Disaster Early Warning System
-        </h1>
-
-        <p>
-            Predict disasters, monitor weather, report incidents,
-            and receive AI-powered emergency guidance.
+        <div class="eyebrow" style="color: #F87171; font-weight: 700; font-size: 13px; letter-spacing: 2px; margin-bottom: 12px;">AI-POWERED EMERGENCY INTELLIGENCE • CALL 112 (INDIA) IN DANGER</div>
+        <h1 style="font-size: clamp(40px, 6vw, 64px); line-height: 1.08; margin-bottom: 22px; text-shadow: 0 0 30px rgba(34, 211, 238, 0.25);">Predict.<br>Monitor.<br>Respond.</h1>
+        <p style="color: var(--text-secondary); font-size: 17px; line-height: 1.6; margin-bottom: 32px; max-width: 500px;">
+            An emergency operations dashboard uniting live disaster mapping, Open-Meteo &amp; OpenWeatherMap telemetry, USGS/NASA global hazard feeds, shelter tracking, and safety-first AI guidance.
         </p>
-
-        <div class="buttons">
-
-            <a href="/dashboard" class="btn-primary">
-                Open Dashboard
-            </a>
-
-            <a href="#features" class="btn-secondary">
-                Learn More
-            </a>
-
+        <div class="hero-actions" style="display: flex; gap: 14px; flex-wrap: wrap;">
+            <a href="/dashboard" class="resq-button" style="text-decoration: none; display: inline-flex;">Open Command Center</a>
+            <a href="/emergency" class="btn-danger-submit" style="text-decoration: none; display: inline-flex; align-items: center;">📞 Emergency Contacts (112)</a>
+            <a href="/safety" class="resq-button secondary" style="text-decoration: none; display: inline-flex;">Safety Guidelines</a>
         </div>
-
     </div>
 
-</section>
-
-<section id="features">
-
-    <h2>Features</h2>
-
-    <div class="cards">
-
-        <div class="card">
-            <h3>Live Weather</h3>
-            <p>Real-time weather monitoring.</p>
+    <div class="hero-visual glass-surface" style="padding: 20px; border-radius: 24px; position: relative; overflow: hidden; min-height: 440px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px solid var(--glass-border);">
+            <div style="font-weight: 600; font-size: 14px;">Live Operations Telemetry</div>
+            <span id="landing-scan-badge" class="resq-status info">● CONNECTING</span>
+        </div>
+        <div style="background: rgba(10, 15, 25, 0.6); height: 300px; border-radius: 12px; position: relative; overflow: hidden; border: 1px solid var(--glass-border);" aria-hidden="true">
+            <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 210px; height: 210px; border-radius: 50%; border: 1px solid rgba(34, 211, 238, 0.3); box-shadow: inset 0 0 20px rgba(34, 211, 238, 0.1);"></div>
+            <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 110px; height: 110px; border-radius: 50%; border: 1px solid rgba(34, 211, 238, 0.5);"></div>
+            <div style="position: absolute; top: 30%; left: 40%; width: 12px; height: 12px; border-radius: 50%; background: var(--em-critical); box-shadow: 0 0 10px var(--em-critical);"></div>
+            <div style="position: absolute; top: 60%; left: 70%; width: 10px; height: 10px; border-radius: 50%; background: var(--em-high); box-shadow: 0 0 10px var(--em-high);"></div>
+            <div style="position: absolute; top: 45%; left: 20%; width: 8px; height: 8px; border-radius: 50%; background: var(--em-low); box-shadow: 0 0 10px var(--em-low);"></div>
         </div>
 
-        <div class="card">
-            <h3>AI Assistant</h3>
-            <p>Emergency guidance powered by AI.</p>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 15px;">
+            <div style="background: rgba(10, 15, 25, 0.4); padding: 12px; border-radius: 12px; border: 1px solid var(--glass-border);">
+                <div style="font-size: 11px; color: var(--text-muted);">Active Incidents</div>
+                <div id="landing-active-incidents" style="color: var(--brand); font-weight: 700; font-size: 15px;">SYNCING...</div>
+            </div>
+            <div style="background: rgba(10, 15, 25, 0.4); padding: 12px; border-radius: 12px; border: 1px solid var(--glass-border);">
+                <div style="font-size: 11px; color: var(--text-muted);">Platform Health</div>
+                <div id="landing-system-status" style="color: var(--text-secondary); font-weight: 700; font-size: 15px;">CHECKING...</div>
+            </div>
         </div>
-
-        <div class="card">
-            <h3>Incident Reporting</h3>
-            <p>Community-powered disaster reports.</p>
-        </div>
-
-        <div class="card">
-            <h3>Shelter Finder</h3>
-            <p>Locate nearby shelters and hospitals.</p>
-        </div>
-
     </div>
+</div>
 
-</section>
-
-<footer>
-
-    <p>
-        © 2026 ResQ AI | Built for IGAD Hackathon
+<section id="features" style="padding: 32px 8% 64px;">
+    <h2 style="font-size: 28px; margin-bottom: 12px;">Core Operational Capabilities</h2>
+    <p style="color: var(--text-secondary); margin-bottom: 28px; max-width: 640px;">
+        Integrated GIS situational mapping, real-time meteorological telemetry, structured incident command workflows, offline preparedness, and multimodal Gemini triage.
     </p>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px;">
+        <div class="glass-surface" style="padding: 22px; border-radius: 16px;">
+            <h3 style="font-size: 16px; margin-bottom: 8px; color: var(--brand);">Interactive Disaster Map</h3>
+            <p style="font-size: 14px; color: var(--text-secondary);">User incident pins, verified USGS &amp; NASA EONET global hazard feeds, shelter availability markers, RainViewer precipitation radar, risk buffer zones, and timeline playback.</p>
+        </div>
+        <div class="glass-surface" style="padding: 22px; border-radius: 16px;">
+            <h3 style="font-size: 16px; margin-bottom: 8px; color: var(--brand);">Weather &amp; Predictive ML Risk</h3>
+            <p style="font-size: 14px; color: var(--text-secondary);">OpenWeatherMap &amp; free Open-Meteo fallback, precipitation, UV index, 5-day forecast, AQI monitoring, and advisory Softmax risk scoring with transparent offline states.</p>
+        </div>
+        <div class="glass-surface" style="padding: 22px; border-radius: 16px;">
+            <h3 style="font-size: 16px; margin-bottom: 8px; color: var(--brand);">Incident &amp; Shelter Command</h3>
+            <p style="font-size: 14px; color: var(--text-secondary);">Unique RESQ incident IDs, duplicate detection, role-gated status lifecycle, audit timeline, category/severity filters, and nearest open shelter capacity tracking.</p>
+        </div>
+        <div class="glass-surface" style="padding: 22px; border-radius: 16px;">
+            <h3 style="font-size: 16px; margin-bottom: 8px; color: var(--brand);">Safety-First AI &amp; Offline Guides</h3>
+            <p style="font-size: 14px; color: var(--text-secondary);">Context-aware Gemini assistant, EXIF-stripped image triage with explicit limitations, plus offline emergency contacts (112) and first-aid checklists.</p>
+        </div>
+    </div>
+</section>
+</main>
 
+<footer style="padding: 20px 8%; border-top: 1px solid var(--glass-border); color: var(--text-muted); font-size: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;">
+    <span>ResQ AI is an advisory platform and does not dispatch emergency responders. Dial <strong>112</strong> (India) for urgent emergencies.</span>
+    <span><a href="/about">About</a> · <a href="/privacy">Privacy Policy</a> · <a href="/emergency">Emergency Contacts</a></span>
 </footer>
+{% endblock %}
 
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", async () => {
+    const activeEl = document.getElementById("landing-active-incidents");
+    const statusEl = document.getElementById("landing-system-status");
+    const scanEl = document.getElementById("landing-scan-badge");
+
+    try {
+        const [healthRes, analyticsRes] = await Promise.all([
+            fetch("/health"),
+            fetch("/api/incidents/analytics")
+        ]);
+        if (healthRes.ok) {
+            const h = await healthRes.json();
+            if (statusEl) {
+                statusEl.textContent = (h.status || "healthy").toUpperCase();
+                statusEl.style.color = "var(--em-low)";
+            }
+            if (scanEl) scanEl.textContent = "● ONLINE";
+        } else if (statusEl) {
+            statusEl.textContent = "DEGRADED";
+            statusEl.style.color = "var(--em-high)";
+        }
+
+        if (analyticsRes.ok) {
+            const a = await analyticsRes.json();
+            if (a.success && a.analytics && activeEl) {
+                activeEl.textContent = `${a.analytics.active_incidents ?? 0} ACTIVE (${a.analytics.total_incidents ?? 0} TOTAL)`;
+            }
+        } else if (activeEl) {
+            activeEl.textContent = "UNAVAILABLE";
+        }
+    } catch (_err) {
+        if (statusEl) statusEl.textContent = "OFFLINE";
+        if (scanEl) scanEl.textContent = "● OFFLINE";
+        if (activeEl) activeEl.textContent = "UNAVAILABLE";
+    }
+});
+</script>
 {% endblock %}

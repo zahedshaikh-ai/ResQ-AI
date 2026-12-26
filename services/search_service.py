@@ -1,55 +1,61 @@
 """
+search_service.py
+-----------------
 Incident Search Service
+
+Provides case-insensitive filtering and searching for incident records.
 """
 
-import sqlite3
+import logging
+from typing import Any, Dict, List, Optional
 
-DB = "database/resq.db"
+from database.init_db import DB_ERRORS, get_db_connection
+
+logger = logging.getLogger(__name__)
 
 
 def search_incidents(
-    status=None,
-    severity=None,
-    incident_type=None,
-    keyword=None
-):
-    conn = sqlite3.connect(DB)
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-
-    query = """
-        SELECT *
-        FROM incidents
-        WHERE 1=1
-    """
-
-    params = []
+    status: Optional[str] = None,
+    severity: Optional[str] = None,
+    incident_type: Optional[str] = None,
+    keyword: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Search incidents using optional filters (parameterized, case-insensitive)."""
+    query = ["SELECT *", "FROM incidents", "WHERE 1=1"]
+    params: List[Any] = []
 
     if status:
-        query += " AND status = ?"
-        params.append(status)
+        query.append("AND UPPER(status) = ?")
+        params.append(status.strip().upper())
 
     if severity:
-        query += " AND severity = ?"
-        params.append(severity)
+        query.append("AND UPPER(severity) = ?")
+        params.append(severity.strip().upper())
 
     if incident_type:
-        query += " AND type = ?"
-        params.append(incident_type)
+        query.append("AND UPPER(type) = ?")
+        params.append(incident_type.strip().upper())
 
     if keyword:
-        query += " AND description LIKE ?"
-        params.append(f"%{keyword}%")
+        kw = f"%{keyword.strip().lower()}%"
+        query.append("AND (LOWER(COALESCE(description, '')) LIKE ? OR LOWER(COALESCE(type, '')) LIKE ?)")
+        params.extend([kw, kw])
 
-    query += " ORDER BY timestamp DESC"
+    query.append("ORDER BY id DESC")
+    sql = "\n".join(query)
 
-    cursor.execute(query, params)
+    try:
+        with get_db_connection(row_factory=True) as conn:
+            rows = conn.execute(sql, params).fetchall()
+            incidents = []
+            for row in rows:
+                d = dict(row)
+                d.setdefault("lat", d.get("latitude"))
+                d.setdefault("lng", d.get("longitude"))
+                incidents.append(d)
 
-    incidents = [
-        dict(row)
-        for row in cursor.fetchall()
-    ]
-
-    conn.close()
-
-    return incidents
+        logger.info("Incident search returned %d result(s).", len(incidents))
+        return incidents
+    except DB_ERRORS as exc:
+        logger.exception("Incident search failed.")
+        raise RuntimeError("Unable to search incidents.") from exc

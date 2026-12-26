@@ -1,53 +1,71 @@
-from services.incident_service import fetch_latest_incident
-from services.incident_transition import (
-    transition_happened,
-    clear_transition_flag
-)
 """
+incident_lifecycle.py
+---------------------
 Incident Lifecycle Manager
 
-Determines whether an AI-generated incident
-should create a new database record or update
-an existing active incident.
+Determines whether an AI-generated incident should
+create a new database record or continue updating
+the active incident associated with the user's session.
 """
 
+import logging
+from typing import Dict, Optional, Tuple
 
-def should_create_new_incident(current_memory):
+from services.incident_service import fetch_incident_by_id, fetch_latest_incident
+from services.incident_transition import (
+    clear_transition_flag,
+    transition_happened,
+)
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+def _normalize_incident_type(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    return str(value).strip().upper()
+
+
+def should_create_new_incident(
+    current_memory: Dict,
+    session_id: Optional[str] = None,
+) -> Tuple[bool, Optional[Dict]]:
     """
-    Decide whether to create a new incident
-    or continue the latest active one.
-
-    Returns:
-        (True, latest_incident)  -> INSERT
-        (False, latest_incident) -> UPDATE
+    Determine whether a new incident should be created
+    or the active session incident should be updated.
     """
-
-    # A new incident was detected by the transition manager.
-    if transition_happened():
-        clear_transition_flag()
+    if transition_happened(session_id):
+        logger.info("Incident transition detected for session %s.", session_id)
+        clear_transition_flag(session_id)
         return True, None
 
-    latest_incident = fetch_latest_incident()
-    
-    # No incidents exist yet
-    if latest_incident is None:
-        return True, None
+    # First check the session's tracked incident_id
+    session_incident_id = current_memory.get("incident_id")
+    active_incident = fetch_incident_by_id(session_incident_id) if session_incident_id else None
 
-    current_type = (
+    current_type = _normalize_incident_type(
         current_memory.get("incident_type")
         or current_memory.get("disaster")
     )
 
-    previous_type = latest_incident.get("type")
+    # Do not auto-create DB incidents if no disaster type has even been identified yet
+    if current_type is None and active_incident is None:
+        return False, None
 
-    # If we can't determine the type,
-    # continue the existing incident.
-    if current_type is None:
-        return False, latest_incident
+    if active_incident is None:
+        # Check if the session just started with a clear emergency disaster topic
+        if current_type is not None:
+            return True, None
+        return False, None
 
-    # Different disaster type → New incident
-    if current_type.upper() != previous_type.upper():
-        return True, latest_incident
+    previous_type = _normalize_incident_type(active_incident.get("type"))
+    if current_type is not None and current_type != previous_type:
+        logger.info(
+            "Incident type changed (%s -> %s). Creating new incident.",
+            previous_type,
+            current_type,
+        )
+        return True, active_incident
 
-    # Same disaster type → Continue existing incident
-    return False, latest_incident 
+    return False, active_incident

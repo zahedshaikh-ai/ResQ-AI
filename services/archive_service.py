@@ -1,64 +1,81 @@
 """
-Archive Service
+archive_service.py
+------------------
+Incident Archive Service
 
-Moves closed incidents into the archive.
+Moves completed incidents into the archive database for historical records and analytics.
+Prevents duplicate archival and supports transactional cleanup.
 """
 
+import logging
 import sqlite3
 
-DB = "database/resq.db"
+from database.init_db import get_db_connection
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
-def archive_incident(incident_id):
+def archive_incident(incident_id: int, delete_original: bool = False) -> bool:
     """
-    Archive a closed incident.
+    Archive an incident.
+
+    Args:
+        incident_id (int): ID of the incident.
+        delete_original (bool): If True, removes from incidents table after archiving.
+
+    Returns:
+        bool: True if archived successfully, False if incident not found.
     """
+    try:
+        with get_db_connection(row_factory=False) as conn:
+            cursor = conn.cursor()
 
-    conn = sqlite3.connect(DB)
-    cursor = conn.cursor()
+            # Prevent duplicate archival
+            cursor.execute(
+                "SELECT id FROM incident_archive WHERE original_incident_id = ?",
+                (incident_id,)
+            )
+            existing = cursor.fetchone()
 
-    # Fetch the incident
-    cursor.execute("""
-        SELECT
-            id,
-            type,
-            severity,
-            status,
-            description
-        FROM incidents
-        WHERE id = ?
-    """, (incident_id,))
+            cursor.execute(
+                """
+                SELECT id, type, severity, status, description
+                FROM incidents
+                WHERE id = ?
+                """,
+                (incident_id,),
+            )
+            incident = cursor.fetchone()
 
-    row = cursor.fetchone()
+            if incident is None:
+                if existing:
+                    return True  # Already archived
+                logger.warning("Archive failed. Incident %s not found.", incident_id)
+                return False
 
-    if row is None:
-        conn.close()
-        return False
+            if not existing:
+                cursor.execute(
+                    """
+                    INSERT INTO incident_archive (
+                        original_incident_id,
+                        incident_type,
+                        severity,
+                        status,
+                        description
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    incident,
+                )
 
-    # Save into archive
-    cursor.execute("""
-        INSERT INTO incident_archive (
-            original_incident_id,
-            incident_type,
-            severity,
-            status,
-            description
-        )
-        VALUES (?, ?, ?, ?, ?)
-    """, (
-        row[0],
-        row[1],
-        row[2],
-        row[3],
-        row[4]
-    ))
+            if delete_original:
+                cursor.execute("DELETE FROM incidents WHERE id = ?", (incident_id,))
 
-    conn.commit()
+            conn.commit()
+            logger.info("Incident %s archived successfully (deleted_original=%s).", incident_id, delete_original)
+            return True
 
-    print("=" * 60)
-    print(f"📦 Incident #{incident_id} archived.")
-    print("=" * 60)
-
-    conn.close()
-
-    return True
+    except Exception as e:
+        logger.exception("Unexpected error while archiving incident: %s", e)
+        raise RuntimeError(f"Archive Error: {e}") from e

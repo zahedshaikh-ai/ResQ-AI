@@ -1,64 +1,120 @@
 """
-Memory Optimizer
-Compresses conversation memory before sending it to Gemini.
+memory_optimizer.py
+-------------------
+Memory Optimization Service
+
+Optimizes conversation memory before sending it
+to the AI model. The optimizer removes redundant
+information while preserving important context,
+reducing token usage and improving prompt quality.
 """
 
-from services.conversation_memory import get_state
+import logging
 from copy import deepcopy
+from typing import Any, Dict, List, Optional
 
-def compress_memory():
-    memory = deepcopy(get_state())
+from services.conversation_memory import get_state
 
-    # --------------------------
-    # Remove duplicate hazards
-    # --------------------------
+# ------------------------------------------------------------------
+# Logging
+# ------------------------------------------------------------------
 
-    if memory.get("hazards"):
-        memory["hazards"] = list(dict.fromkeys(memory["hazards"]))
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
-    # --------------------------
-    # Remove duplicate people
-    # --------------------------
+# Maximum timeline events to retain
+MAX_TIMELINE_EVENTS = 15
 
-    if memory.get("people"):
-        memory["people"] = list(dict.fromkeys(memory["people"]))
 
-    # --------------------------
-    # Remove duplicate pets
-    # --------------------------
+# ------------------------------------------------------------------
+# Helper Functions
+# ------------------------------------------------------------------
 
-    if memory.get("pets"):
-        memory["pets"] = list(dict.fromkeys(memory["pets"]))
+def _remove_duplicates(items: List[Any]) -> List[Any]:
+    """
+    Remove duplicate values while preserving order.
+    """
 
-    # --------------------------
-    # Compress Timeline
-    # --------------------------
+    return list(dict.fromkeys(items))
 
-    timeline = memory.get("timeline", [])
 
-    compressed = []
+def _compress_timeline(events: List[str]) -> List[str]:
+    """
+    Compress duplicate timeline events.
+
+    Example:
+        10:00 - Fire detected
+        10:01 - Fire detected
+        10:05 - Fire detected
+
+    becomes
+
+        10:00 - Fire detected (occurred 3 times)
+    """
+
+    if not events:
+        return []
+
     counts = {}
+    compressed = []
 
-    # Count duplicate events
-    for event in timeline:
+    # Count occurrences
+    for event in events:
         text = event.split(" - ", 1)[-1]
         counts[text] = counts.get(text, 0) + 1
 
-    # Keep only one copy of each event
-    for event in timeline:
+    # Keep first occurrence only
+    seen = set()
+
+    for event in events:
         text = event.split(" - ", 1)[-1]
 
-        if counts[text] == 1:
+        if text in seen:
+            continue
+
+        seen.add(text)
+
+        if counts[text] > 1:
+            compressed.append(
+                f"{event} (occurred {counts[text]} times)"
+            )
+        else:
             compressed.append(event)
 
-        elif counts[text] > 1:
+    return compressed[-MAX_TIMELINE_EVENTS:]
 
-            if not any(text in e for e in compressed):
-                compressed.append(
-                    event + f" (occurred {counts[text]} times)"
-                )
 
-    # Keep latest 15 events
-    memory["timeline"] = compressed[-15:]
+# ------------------------------------------------------------------
+# Memory Optimizer
+# ------------------------------------------------------------------
+
+def compress_memory(session_id: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Compress conversation memory before sending
+    it to the AI model.
+
+    Returns:
+        dict: Optimized memory.
+    """
+
+    memory = deepcopy(get_state(session_id))
+
+    # --------------------------------------------------------------
+    # Remove Duplicate Lists
+    # --------------------------------------------------------------
+
+    for field in ("hazards", "people", "pets"):
+        if memory.get(field):
+            memory[field] = _remove_duplicates(memory[field])
+
+    # --------------------------------------------------------------
+    # Compress Timeline
+    # --------------------------------------------------------------
+
+    memory["timeline"] = _compress_timeline(
+        memory.get("timeline", [])
+    )
+
+    logger.info("Conversation memory optimized successfully.")
 
     return memory

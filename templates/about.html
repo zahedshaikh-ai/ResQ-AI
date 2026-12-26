@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block content %}
+<nav class="glass-navbar" aria-label="Main Navigation">
+    <a href="/" class="logo">ResQ AI</a>
+    <ul class="glass-nav-links">
+        <li><a href="/">Home</a></li>
+        <li><a href="/dashboard">Command Center</a></li>
+        <li><a href="/emergency">Emergency Contacts</a></li>
+        <li><a href="/safety">Safety Guidelines</a></li>
+        <li><a href="/about" class="active">About</a></li>
+        <li><a href="/privacy">Privacy</a></li>
+    </ul>
+</nav>
+
+<main id="main-content" class="info-page-container">
+    <header class="info-page-header">
+        <div>
+            <p class="eyebrow" style="color:var(--brand);font-size:12px;">PLATFORM OVERVIEW</p>
+            <h1>About ResQ AI</h1>
+            <p class="info-muted">AI-Powered Disaster Monitoring, Situational Mapping &amp; Emergency Preparedness Platform.</p>
+        </div>
+        <a href="/dashboard" class="resq-button" style="text-decoration:none;">Open Command Center</a>
+    </header>
+
+    <div class="info-card-grid">
+        <section class="glass-surface info-card">
+            <h3>Mission &amp; Capabilities</h3>
+            <p>ResQ AI brings together interactive Leaflet GIS mapping, multi-source weather telemetry, global hazard feeds, structured incident tracking, emergency shelter capacity tools, and multimodal Gemini triage guidance in one accessible dashboard.</p>
+        </section>
+
+        <section class="glass-surface info-card">
+            <h3>Live Data Sources &amp; Attribution</h3>
+            <ul class="info-list">
+                <li><strong>Open-Meteo (CC BY 4.0):</strong> Free weather forecast, precipitation, and UV data without API key requirements.</li>
+                <li><strong>OpenWeatherMap:</strong> Optional station weather, AQI, and 5-day forecast when configured.</li>
+                <li><strong>USGS Earthquake Hazards Program:</strong> Real-time global earthquake GeoJSON feed.</li>
+                <li><strong>NASA EONET v3:</strong> Open natural event tracker (wildfires, storms, floods).</li>
+                <li><strong>OpenStreetMap / CARTO / RainViewer:</strong> Map tiles, geocoding, and precipitation radar.</li>
+            </ul>
+        </section>
+
+        <section class="glass-surface info-card">
+            <h3>Important Limitations</h3>
+            <ul class="info-list info-list-avoid">
+                <li><strong>Not an Official Alert System:</strong> ResQ AI does NOT dispatch emergency responders or contact government authorities.</li>
+                <li><strong>AI &amp; Vision Uncertainty:</strong> AI outputs and single-image analyses are advisory estimates only — never guaranteed assessments.</li>
+                <li><strong>ML Risk Model Provenance:</strong> The predictive risk classifier is trained on 1,600 calibrated synthetic weather benchmark scenarios and must be used alongside official IMD/NDMA bulletins.</li>
+                <li><strong>Emergency Helpline:</strong> {{ disclaimer }}</li>
+            </ul>
+        </section>
+
+        <section class="glass-surface info-card">
+            <h3>Project Author</h3>
+            <p><strong>Zahed Shaikh</strong> — AI and ML Engineering Student</p>
+            <p style="margin-top:8px;">
+                <a href="https://github.com/zahedshaikh-ai" target="_blank" rel="noopener noreferrer" class="ov-inline-link">GitHub ↗</a>
+                &nbsp;•&nbsp;
+                <a href="https://zahedshaikh.vercel.app/" target="_blank" rel="noopener noreferrer" class="ov-inline-link">Portfolio ↗</a>
+            </p>
+        </section>
+    </div>
+</main>
+{% endblock %}

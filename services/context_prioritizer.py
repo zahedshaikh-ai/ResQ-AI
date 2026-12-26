@@ -1,100 +1,119 @@
 """
-Context Prioritizer
-Ranks incident information by importance before sending it to Gemini.
+context_prioritizer.py
+----------------------
+Context Prioritization Service
+
+Builds a prioritized context summary from incident memory before
+sending it to the AI model (Gemini). The goal is to provide the
+most critical information first while keeping the prompt concise.
 """
 
+from typing import Dict, List
 
-def build_priority_context(memory: dict) -> str:
 
-    sections = []
+# ------------------------------------------------------------------
+# Helper Functions
+# ------------------------------------------------------------------
 
-    # -----------------------------
-    # Highest Priority
-    # -----------------------------
+def _add_field(sections: List[str], memory: Dict, key: str, label: str, icon: str):
+    """
+    Add a single-value field to the context.
 
-    if memory.get("severity"):
-        sections.append(
-            f"🚨 Severity: {memory['severity']}"
-        )
+    Args:
+        sections: Output context list.
+        memory: Incident memory dictionary.
+        key: Dictionary key.
+        label: Display label.
+        icon: Emoji/icon prefix.
+    """
+    value = memory.get(key)
 
-    if memory.get("status"):
-        sections.append(
-            f"📈 Incident Status: {memory['status']}"
-        )
+    if value:
+        sections.append(f"{icon} {label}: {value}")
 
-    # -----------------------------
-    # Immediate Threats
-    # -----------------------------
 
-    if memory.get("hazards"):
-        hazards = ", ".join(memory["hazards"])
-        sections.append(
-            f"⚠️ Hazards: {hazards}"
-        )
+def _add_list_field(sections: List[str], memory: Dict, key: str, label: str, icon: str):
+    """
+    Add a list field to the context.
 
-    if memory.get("injury"):
-        sections.append(
-            f"🩹 Injury: {memory['injury']}"
-        )
+    Args:
+        sections: Output context list.
+        memory: Incident memory dictionary.
+        key: Dictionary key.
+        label: Display label.
+        icon: Emoji/icon prefix.
+    """
+    values = memory.get(key)
 
-    # -----------------------------
-    # Victims
-    # -----------------------------
+    if values:
+        sections.append(f"{icon} {label}: {', '.join(values)}")
 
-    if memory.get("victim"):
-        sections.append(
-            f"👤 Primary Victim: {memory['victim']}"
-        )
 
-    if memory.get("people"):
-        people = ", ".join(memory["people"])
-        sections.append(
-            f"👥 Other People: {people}"
-        )
+# ------------------------------------------------------------------
+# Context Builder
+# ------------------------------------------------------------------
 
-    if memory.get("pets"):
-        pets = ", ".join(memory["pets"])
-        sections.append(
-            f"🐾 Pets: {pets}"
-        )
+def build_priority_context(memory: Dict) -> str:
+    """
+    Build a prioritized context summary.
 
-    # -----------------------------
-    # Location
-    # -----------------------------
+    Priority Order:
+        1. Incident Severity & Status
+        2. Hazards & Injuries
+        3. Victims & People
+        4. Location Details
+        5. Environmental Information
 
-    if memory.get("location"):
-        sections.append(
-            f"📍 Location: {memory['location']}"
-        )
+    Args:
+        memory (dict): Extracted incident memory.
 
-    if memory.get("building"):
-        sections.append(
-            f"🏢 Building: {memory['building']}"
-        )
+    Returns:
+        str: Formatted context for the AI.
+    """
 
-    if memory.get("floor"):
-        sections.append(
-            f"🏢 Floor: {memory['floor']}"
-        )
+    sections: List[str] = []
 
-    if memory.get("area"):
-        sections.append(
-            f"🚪 Area: {memory['area']}"
-        )
+    # ==============================================================
+    # Priority 1: Critical Incident Information
+    # ==============================================================
 
-    # -----------------------------
-    # Environment
-    # -----------------------------
+    _add_field(sections, memory, "severity", "Severity", "🚨")
+    _add_field(sections, memory, "status", "Incident Status", "📈")
 
-    if memory.get("weather"):
-        sections.append(
-            f"🌦️ Weather: {memory['weather']}"
-        )
+    # ==============================================================
+    # Priority 2: Hazards
+    # ==============================================================
 
-    if memory.get("vehicle"):
-        sections.append(
-            f"🚗 Vehicle: {memory['vehicle']}"
-        )
+    _add_list_field(sections, memory, "hazards", "Hazards", "⚠️")
+    _add_field(sections, memory, "injury", "Injury", "🩹")
+
+    # ==============================================================
+    # Priority 3: Victims
+    # ==============================================================
+
+    _add_field(sections, memory, "victim", "Primary Victim", "👤")
+    _add_list_field(sections, memory, "people", "Other People", "👥")
+    _add_list_field(sections, memory, "pets", "Pets", "🐾")
+
+    # ==============================================================
+    # Priority 4: Location
+    # ==============================================================
+
+    _add_field(sections, memory, "location", "Location", "📍")
+    _add_field(sections, memory, "building", "Building", "🏢")
+    _add_field(sections, memory, "floor", "Floor", "🏢")
+    _add_field(sections, memory, "area", "Area", "🚪")
+
+    # ==============================================================
+    # Priority 5: Environment
+    # ==============================================================
+
+    _add_field(sections, memory, "weather", "Weather", "🌦️")
+    _add_field(sections, memory, "vehicle", "Vehicle", "🚗")
+
+    # ==============================================================
+    # Return Result
+    # ==============================================================
 
     if not sections:
         return "No critical context available."
